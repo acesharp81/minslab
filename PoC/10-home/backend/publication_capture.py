@@ -35,7 +35,31 @@ def pdf_text(path):
 
 def capture(raw,url,fetcher,*,force_attachment=False):
     """One same-host official PDF at most; personal selection lists are not read."""
+    if raw.startswith(b'%PDF'):
+        from .source_authority import authority
+        if authority(url)!='OFFICIAL':raise ValueError('직접 PDF는 공식 출처만 지원합니다')
+        detail=pdf_text(fetcher.folder/(fetcher.last['sha256']+'.raw'))
+        if len(detail['text'].strip())<40:raise ValueError('PDF_TEXT_MISSING: 스캔·암호·텍스트 부족 · 수동 원문 확인 필요')
+        meta=dict(fetcher.last,body_source='DIRECT_PDF_TEXT',attachments=[])
+        fetcher.last=meta
+        return ('',detail['text'],detail['truncated']),meta
     meta=dict(fetcher.last);links=attachment_links(raw,url)
+    if urlsplit(url).hostname=='cleanup.seoul.go.kr' and urlsplit(url).path=='/cafe/mainIndx.do':
+        landing=BeautifulSoup(raw,'html.parser')
+        target=next((public_url(urljoin(url,a['href'])) for a in landing.select('a[href]')
+                     if a.get_text(strip=True)=='추진경과'),None)
+        if target and urlsplit(target).hostname=='cleanup.seoul.go.kr' and urlsplit(target).path=='/cafe/mainIndx/cleanup-prtnelapse/vscr.do':
+            detail=fetcher.get(target)
+            if urlsplit(fetcher.last.get('url','')).hostname!='cleanup.seoul.go.kr':raise ValueError('정비사업 추진경과 최종 출처 불일치')
+            soup=BeautifulSoup(detail,'html.parser');sections=soup.select('li.foldings-li')
+            if not sections:raise ValueError('CLEANUP_HISTORY_MISSING: 추진경과 상세 형식·접근 상태 확인 필요')
+            title=landing.title.get_text(' ',strip=True) if landing.title else ''
+            body='\n'.join([title]+[section.get_text(' ',strip=True) for section in sections])
+            if len(body.strip())<40:raise ValueError('CLEANUP_HISTORY_MISSING: 추진경과 본문 부족')
+            meta=dict(fetcher.last,landing_page=meta,body_source='CLEANUP_HISTORY_TEXT',attachments=[],
+                      collection_note='공개 추진경과 원문. 신청·변경·실제 사건 및 물량 범위는 별도 검증')
+            fetcher.last=meta
+            return (title,body[:24000],len(body)>24000),meta
     try:title,body,truncated=text_content(raw)
     except ValueError:
         soup=BeautifulSoup(raw,'html.parser');title=soup.title.get_text(' ',strip=True) if soup.title else '';body='';truncated=False

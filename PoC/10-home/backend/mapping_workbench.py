@@ -48,8 +48,17 @@ def build(service, focus_project_id=None):
     from .project_policy_relations import KIND, evidence_context
     relations = {}
     for relation in service.rows(KIND) if hasattr(service,'rows') else []:
-        if relation.get('policy_id') == active:
-            relations.setdefault(relation['project_id'], []).append(relation)
+        relations.setdefault(relation['project_id'], []).append(relation)
+    names={r['id']:r['name'] for r in data['items']}
+    verified_relations=[dict(rel,project_name=names.get(pid,pid)) for pid,rels in relations.items() for rel in rels if rel.get('policy_id')==active and rel.get('relation_status')=='VERIFIED']
+    if verified_relations and hasattr(service,'sessions'):
+        from sqlalchemy import select
+        from .db import Revision
+        ids={r['evidence_source_id'] for r in verified_relations}
+        with service.sessions() as db:
+            hashes={r.entity_id:r.payload_hash for r in db.scalars(select(Revision).where(Revision.entity_id.in_(ids),Revision.superseded_at.is_(None)))}
+        for rel in verified_relations:
+            rel['needs_recheck']=hashes.get(rel['evidence_source_id'])!=rel.get('source_hash')
     allowed={None,'','UNASSIGNED',active}
     data['programs']=[p for p in data['programs'] if p.get('policy_id') in allowed]
     data['items']=[r for r in data['items'] if r['mapping'].get('policy_id') in allowed]
@@ -76,7 +85,7 @@ def build(service, focus_project_id=None):
                      'projects':sum(p['review']['group']==group for p in items),
                      'units':sum(p['confirmed_units'] or 0 for p in items if p['review']['group']==group),
                      'unknown_units':sum(p['confirmed_units'] is None for p in items if p['review']['group']==group)} for group in ('CONNECTED','OFFICER','REVIEW','UNLINKED','EXCLUDED')}
-    return dict(active_policy_id=active, programs=programs, items=items, policies=[p for p in data['policies'] if p['policy_id']==active], counts=counts,
+    return dict(active_policy_id=active, verified_policy_relations=verified_relations, programs=programs, items=items, policies=[p for p in data['policies'] if p['policy_id']==active], counts=counts,
                 official_domains=OFFICIAL_DOMAINS,
                 notice=('9·7 정책' if active=='POL_2025_0907' else next((p['name'] for p in data['policies'] if p['policy_id']==active),active))+'과 정책 미지정 후보만 표시합니다. 호수는 사업 기록별 확인된 계획규모 합계이며 착공·공급 실적이 아닙니다. 공식 출처와 연결 승인 상태를 함께 확인합니다. 공식 근거는 확인 완료(자동), 비공식 근거의 검토 완료는 확인 완료(담당자), 아직 검토가 끝나지 않은 연결은 확인 필요로 구분합니다. 제외 확인된 후보는 일반 검토 목록과 후보 CSV에서 빠지며 별도 필터에서 확인·복원할 수 있습니다.')
 

@@ -1,6 +1,14 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const {test}=require('node:test');
 const code=fs.readFileSync(require('node:path').join(__dirname,'../app.js'),'utf8');
+test('a single continuous turn can contain multiple unique cited passages',()=>{
+ const c=vm.createContext({});
+ vm.runInContext(code.slice(code.indexOf('function meetingEvidenceMetric('),code.indexOf('function meetingSourceSupplement(')),c);
+ const span=start=>({evidence_span:{evidence_id:'turn',start,end:start+10}});
+ const topics=[{evidence_ids:['turn'],speaker_points:[span(0),span(0),span(22)]}];
+ assert.equal(c.meetingEvidenceMetric({utterance_count:1,topic_structure:{},topics})[1],2);
+ assert.equal(c.meetingEvidenceMetric({utterance_count:15,topics:[{evidence_ids:['turn','turn']}]})[1],1);
+});
 const source=code.slice(code.indexOf('function meetingBriefProgressTag('),code.indexOf('function renderMeetingBriefProcessing('));
 function tag(p){const c=vm.createContext({item:{brief_progress:p}});vm.runInContext(source,c);return vm.runInContext('meetingBriefProgressTag(item)',c);}
 function stages(item){const c=vm.createContext({item});vm.runInContext(source,c);return vm.runInContext('meetingBriefStageTags(item)',c);}

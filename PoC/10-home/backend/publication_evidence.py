@@ -96,6 +96,9 @@ def safe_value(value):
 def text_quality(text, title=''):
     t=re.sub(r'\s+',' ',str(text or '')).strip()
     if not t:return 'MISSING'
+    if ('K-apt 공동주택관리정보시스템' in (title or '') and '단지검색' in t and ('페이지 진입중' in t or '검색결과' in t)):return 'BOILERPLATE'
+    if '비주얼 영역입니다' in t and 'GH 집찾기' in t and '청약연습' in t:return 'BOILERPLATE'
+    if 'SH인터넷청약시스템' in (title or '') and '청약소개' in (title or '') and '인증서 로그인' in t:return 'BOILERPLATE'
     if re.search(r'총\s*[\d,]+\s*건.*(?:현재페이지|전체페이지)',t) and re.search(r'번호.{0,20}제목.{0,30}(?:등록일|작성일|담당부서)',t):return 'BOILERPLATE'
     if re.match(r'^이\s*시간\s*핫\s*뉴스',t):return 'BOILERPLATE'
     if len(t)<60:return 'INSUFFICIENT'

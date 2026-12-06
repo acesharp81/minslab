@@ -154,7 +154,8 @@ def save(service, document_id, source_revision_no, review_revision_no, status, p
         source_revision_no=doc.revision_no,source_id=doc.source_id,evidence_source_id=doc.source_id,source_name=doc.payload.get('name'),
         evidence_url=public_url(doc.payload.get('evidence_url')),relation_type='DOCUMENT_REFERENCE',units=None,facts=[],
         status='CONFIRMED',reviewed=True,basis=reason.strip(),review_basis=reason.strip(),reviewed_on=stamp[:10],
-        actor=actor.strip(),base_date=doc.payload.get('source_date'),review_owner=OWNER,publication_review_id=row.entity_id)
+        actor=actor.strip(),base_date=doc.payload.get('source_date') or stamp[:10],
+        base_date_basis='SOURCE_DATE' if doc.payload.get('source_date') else 'REVIEW_DATE_SOURCE_UNDATED',review_owner=OWNER,publication_review_id=row.entity_id)
    upsert_revision(db,'evidence_bridge','cross_source',key,bridge,'officer-review')
   db.add(Audit(entity_id=row.entity_id,action='PUBLICATION_REVIEW',before=old.payload if old else {},after=payload))
   return dict(payload,id=row.entity_id,revision_no=row.revision_no)

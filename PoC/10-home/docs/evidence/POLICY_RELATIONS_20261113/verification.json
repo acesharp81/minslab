@@ -1,0 +1,18 @@
+{
+  "tests_passed": 80,
+  "subtests_passed": 9,
+  "warning": "Starlette TestClient httpx deprecation (1)",
+  "javascript_syntax": "passed",
+  "browser": {
+    "verified_relation_cards": 6,
+    "expand": "passed",
+    "page_errors": []
+  },
+  "containers": {
+    "api": "healthy",
+    "ai_worker": "healthy"
+  },
+  "deployment_image": "poc10-home:policy-relations-20261113-v6",
+  "policy_cumulative_construction": 81131,
+  "new_actual_stage_approvals": 0
+}

@@ -8,7 +8,8 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from ..services.topic_structure import STRUCTURE_VERSION, source_hash, materialize, validate_response, apply_consolidation
-from ..services.topic_structure import CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, digest
+from ..services.topic_structure import (CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, digest,
+                                       WINDOW_PROFILE, SourceWindowMismatch, narrow_legacy_windows)
 
 
 class TopicStructureRepository:
@@ -49,16 +50,20 @@ class TopicStructureRepository:
 
     def _build_progress(self, item: dict[str, Any]) -> dict[str, Any]:
         row = self.connection.execute(
-            "SELECT s.status, count(b.id) FILTER (WHERE b.batch_index<100000 AND b.status='READY'), "
+            "SELECT CASE WHEN s.result->>'blocked_profile'=%s THEN 'STORAGE_BLOCKED' "
+            "WHEN s.status='FAILED' AND s.result ? 'blocked_profile' THEN 'PROCESSING' ELSE s.status END, "
+            "count(b.id) FILTER (WHERE b.batch_index<100000 AND b.status='READY'), "
             "count(b.id) FILTER (WHERE b.batch_index=%s AND b.status='READY'), "
             "count(b.id) FILTER (WHERE b.batch_index=%s AND b.status='FAILED' AND b.request_snapshot->>'request_profile'=%s) "
             "FROM meeting_topic_structures s LEFT JOIN meeting_topic_structure_batches b ON b.structure_id=s.id "
             "WHERE s.meeting_brief_id=%s AND s.source_hash=%s AND s.version=%s GROUP BY s.id",
-            (CONSOLIDATION_BATCH, CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, item['brief_id'], source_hash(item['brief']), STRUCTURE_VERSION),
+            (WINDOW_PROFILE, CONSOLIDATION_BATCH, CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, item['brief_id'], source_hash(item['brief']), STRUCTURE_VERSION),
         ).fetchone()
         if not row:
             return {'status': 'PENDING', 'completed_batches': 0}
         state, batches, final, failed = row
+        if state == 'STORAGE_BLOCKED':
+            return {'status': state, 'completed_batches': batches}
         if state == 'READY':
             structure = self.connection.execute(
                 'SELECT id FROM meeting_topic_structures WHERE meeting_brief_id=%s AND source_hash=%s AND version=%s',
@@ -116,13 +121,13 @@ class TopicStructureRepository:
 
     def _build_current(self, item: dict[str, Any]) -> dict[str, Any] | None:
         row = self.connection.execute(
-            "SELECT id,source_snapshot,result FROM meeting_topic_structures WHERE meeting_brief_id=%s "
+            "SELECT id,source_snapshot FROM meeting_topic_structures WHERE meeting_brief_id=%s "
             "AND source_hash=%s AND version=%s AND status='READY'",
             (item['brief_id'], source_hash(item['brief']), STRUCTURE_VERSION),
         ).fetchone()
         if not row:
             return None
-        structure_id, snapshot, result = row
+        structure_id, snapshot = row
         # Read projection upgrade does not overwrite the original analysis or model responses.
         facets = []
         responses = self.connection.execute(
@@ -167,13 +172,23 @@ class TopicStructureRepository:
             apply_narrative(apply_reviews(projected, responses, TARGET_ONTOLOGY), responses, snapshot),
             responses, snapshot)
 
+    def existing(self, item: dict[str, Any]) -> tuple | None:
+        return self.connection.execute(
+            "SELECT id,result->>'blocked_profile',result ? 'blocked_profile' AND source_snapshot='{}'::jsonb "
+            "FROM meeting_topic_structures "
+            "WHERE meeting_brief_id=%s AND source_hash=%s AND version=%s",
+            (item['brief_id'], source_hash(item['brief']), STRUCTURE_VERSION),
+        ).fetchone()
+
     def start(self, item: dict[str, Any], snapshot: dict[str, Any]) -> Any:
         return self.connection.execute(
             "INSERT INTO meeting_topic_structures "
             "(id,meeting_brief_id,source_hash,version,status,source_snapshot) "
             "VALUES (%s,%s,%s,%s,'PROCESSING',%s) "
             "ON CONFLICT(meeting_brief_id,source_hash,version) DO UPDATE "
-            "SET updated_at=now() RETURNING id",
+            "SET source_snapshot=CASE WHEN meeting_topic_structures.source_snapshot='{}'::jsonb "
+            "THEN excluded.source_snapshot ELSE meeting_topic_structures.source_snapshot END, "
+            "updated_at=now() RETURNING id",
             (uuid.uuid4(), item['brief_id'], source_hash(item['brief']),
              STRUCTURE_VERSION, Jsonb(snapshot)),
         ).fetchone()[0]
@@ -183,6 +198,54 @@ class TopicStructureRepository:
             "SELECT source_snapshot FROM meeting_topic_structures WHERE id=%s",
             (structure_id,),
         ).fetchone()[0]
+
+    def prepare_windows(self, structure_id: Any, broadcast_id: Any, snapshot: dict[str, Any]) -> None:
+        atoms = snapshot['atoms']
+        if snapshot.get('window_profile') or not any(a['offset'] and len(a['segment_ids']) > 128 for a in atoms):
+            return
+        from ..services.transcript_presentation import expand_source_speaker_segments
+        originals = {a['id']: (a['segment_ids'], a['revision_ids']) for a in atoms}
+        revisions = {r for a in atoms for r in a['revision_ids']}
+        records = self.connection.execute(
+            "SELECT s.id,r.id,r.text,r.source_payload->'speaker_segments' "
+            "FROM transcript_segment_revisions r JOIN transcript_segments s ON s.id=r.segment_id "
+            "WHERE s.broadcast_id=%s AND r.id=ANY(%s::uuid[])", (broadcast_id, list(revisions)),
+        )
+        texts = {}
+        for seg, rev, text, parts in records:
+            key = (str(seg), str(rev))
+            texts[key] = text.strip()
+            if parts:
+                pieces = expand_source_speaker_segments([{'segment_id': seg, 'source_speaker_segments': parts}])
+                for p in pieces:
+                    if p.get('text'):
+                        texts[str(p['segment_id']), str(rev)] = p['text'].strip()
+        narrow_legacy_windows(snapshot, texts)
+        by_id = {a['id']: a for a in atoms}
+        hashes = self.connection.execute(
+            "SELECT DISTINCT request_hash FROM meeting_topic_structure_attempts WHERE structure_id=%s "
+            "AND batch_index<100000", (structure_id,),
+        ).fetchall()
+        for (key,) in hashes:
+            request = self.connection.execute(
+                "SELECT request_snapshot FROM meeting_structure_requests WHERE request_hash=%s AND window_request IS NULL",
+                (key,),
+            ).fetchone()
+            if request is None:
+                continue
+            request = request[0]
+            for old in request['atoms']:
+                new = by_id.get(old['id'])
+                if (not new or originals[old['id']] != (old['segment_ids'], old['revision_ids'])
+                        or any(old.get(k) != v for k, v in new.items() if k not in ('segment_ids', 'revision_ids'))):
+                    raise SourceWindowMismatch('SOURCE_BATCH_MISMATCH')
+                old.update(segment_ids=new['segment_ids'], revision_ids=new['revision_ids'])
+            self.connection.execute("UPDATE meeting_structure_requests SET window_request=%s WHERE request_hash=%s",
+                                    (Jsonb(request), key))
+        self.connection.execute(
+            "UPDATE meeting_topic_structures SET original_source_snapshot=source_snapshot,source_snapshot=%s,"
+            "updated_at=now() WHERE id=%s AND original_source_snapshot IS NULL", (Jsonb(snapshot), structure_id),
+        )
 
     def batches(self, structure_id: Any) -> list[dict[str, Any]]:
         rows = self.connection.execute(
@@ -203,9 +266,24 @@ class TopicStructureRepository:
         )
 
     def finish(self, structure_id: Any, result: dict[str, Any]) -> None:
+        # All readers reconstruct the report from immutable batches. Duplicating
+        # the rendered report here can exceed the single JSONB container limit.
+        meta = result['topic_structure']
+        receipt = {key: meta[key] for key in ('revision_id', 'source_hash', 'source_atom_count',
+                                              'classified_atom_count', 'issue_count', 'parent_count')}
+        receipt['storage_profile'] = WINDOW_PROFILE
         self.connection.execute(
             "UPDATE meeting_topic_structures SET result=%s,status='READY',updated_at=now() "
-            "WHERE id=%s AND status <> 'READY'", (Jsonb(result), structure_id),
+            "WHERE id=%s AND status <> 'READY'", (Jsonb(receipt), structure_id),
+        )
+
+    def block_storage(self, item: dict[str, Any], reason: str) -> None:
+        self.connection.execute(
+            "INSERT INTO meeting_topic_structures(id,meeting_brief_id,source_hash,version,status,source_snapshot,result) "
+            "VALUES (%s,%s,%s,%s,'FAILED','{}',%s) ON CONFLICT(meeting_brief_id,source_hash,version) "
+            "DO UPDATE SET status='FAILED',result=excluded.result,updated_at=now()",
+            (uuid.uuid4(), item['brief_id'], source_hash(item['brief']), STRUCTURE_VERSION,
+             Jsonb({'blocked_profile': WINDOW_PROFILE, 'reason': reason})),
         )
 
     def mark_review_required(self, structure_id: Any) -> None:

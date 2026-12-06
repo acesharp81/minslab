@@ -13,7 +13,7 @@ from ..db import get_db
 from ..models import ActionItem, AnalysisRun, Notice
 from ..services.statistics_builder import build_final_status_snapshot
 from ..services.workflow_view import workflow_summary
-from .notices import current_classification_notice_ids, deadline_label, format_datetime
+from .notices import projected_classification_condition, deadline_label, format_datetime
 
 router = APIRouter()
 KST = timezone(timedelta(hours=9))
@@ -74,14 +74,12 @@ def dashboard(
         .where(Notice.created_at >= window["start"], Notice.created_at < window["end"])
     ).all()
     summary_flow = build_final_status_snapshot(window_notices)
-    classification_ids = current_classification_notice_ids(db)
 
     pending_action = or_(
         ~Notice.action.has(),
         Notice.action.has(ActionItem.status.in_(PENDING_ACTION_STATES)),
     )
-    action_ids = set().union(*(classification_ids.get(code, ()) for code in ACTION_CODES))
-    action_condition = Notice.id.in_(action_ids)
+    action_condition = projected_classification_condition(db, ACTION_CODES)
     action_total = _count(db, action_condition, pending_action)
     page_size = 10
 
@@ -171,7 +169,7 @@ def dashboard(
             ),
         )
         .where(or_(
-            Notice.id.in_(classification_ids.get("1", ())),
+            projected_classification_condition(db, {"1"}),
             Notice.action.has(ActionItem.status == "completed_uses"),
         ))
         .order_by(
@@ -186,6 +184,10 @@ def dashboard(
         params = dict(request.query_params)
         params["progress_page"] = str(target_page)
         return urlencode(params)
+
+    def progress_page_url(target_page: int) -> str:
+        # Keep compatibility with the deployed template during rolling upgrades.
+        return f"{request.url_for('dashboard').path}?{progress_page_query(target_page)}#actions-in-progress"
 
     progress_first_page = max(1, current_progress_page - 2)
     progress_last_page = min(progress_total_pages, progress_first_page + 4)
@@ -213,5 +215,8 @@ def dashboard(
             "previous_query": progress_page_query(current_progress_page - 1) if current_progress_page > 1 else None,
             "next_query": progress_page_query(current_progress_page + 1) if current_progress_page < progress_total_pages else None,
             "page_query": progress_page_query,
+            "previous_url": progress_page_url(current_progress_page - 1) if current_progress_page > 1 else None,
+            "next_url": progress_page_url(current_progress_page + 1) if current_progress_page < progress_total_pages else None,
+            "page_url": progress_page_url,
         },
     })

@@ -1,0 +1,58 @@
+{
+  "brief_status": "READY",
+  "brief_finalization": {
+    "phase": "COMPLETED",
+    "stages": [
+      {
+        "key": "ANALYZING",
+        "status": "COMPLETED"
+      },
+      {
+        "key": "INTEGRATION",
+        "unit": "묶음",
+        "total": 7,
+        "status": "COMPLETED",
+        "completed": 7
+      },
+      {
+        "key": "REVIEWING",
+        "unit": "발언",
+        "total": 37,
+        "status": "COMPLETED",
+        "completed": 37
+      },
+      {
+        "key": "ONTOLOGY",
+        "unit": "쟁점",
+        "total": 322,
+        "status": "COMPLETED",
+        "completed": 322
+      },
+      {
+        "key": "NARRATIVE",
+        "unit": "쟁점",
+        "total": 322,
+        "status": "COMPLETED",
+        "completed": 322
+      },
+      {
+        "key": "FINALIZING",
+        "status": "COMPLETED"
+      }
+    ],
+    "status": "COMPLETED",
+    "version": "meeting-finalization/1",
+    "updated_at": "2026-11-11T23:39:09.452464+00:00",
+    "parent_review_status": "READY",
+    "source_limited_topics": 0,
+    "integration_batches_done": 7,
+    "integration_batches_total": 7,
+    "source_limited_discussions": 6
+  },
+  "narrative_coverage": {
+    "profile": "structured-narrative/1.2",
+    "issue_count": 322,
+    "summarized_issue_count": 322,
+    "status": "COMPLETE"
+  }
+}

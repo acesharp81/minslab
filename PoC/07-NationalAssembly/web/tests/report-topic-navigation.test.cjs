@@ -47,3 +47,31 @@ test('a target applies only to its own meeting and a recognized view', () => {
   c.window.location.href = 'https://example.test/?report=meeting&report-topic=issue&report-view=unknown';
   assert.equal(c.requestedMeetingReportTopic('meeting'), null);
 });
+
+test('report entry selects one evidence target and respects a search, refresh, or explicit deselection', () => {
+  const selection = app.slice(app.indexOf('  const focusTopic =', app.indexOf('function renderMeetingBrief(')),
+    app.indexOf('\nfunction renderOfficialUtteranceBrowser('));
+  const first = {type:'topic_group', id:'g1', title:'첫 대주제'};
+  const second = {type:'topic_group', id:'g2', title:'다른 대주제'};
+  const issue = {id:'s1', source_structured_topic_id:'issue', title:'검색한 쟁점'};
+  const calls = [];
+  const c = vm.createContext({
+    brief: {report_summary:{topics:[issue]}}, briefView:'structured', item:{}, topicById:new Map(),
+    document:{getElementById:() => ({})}, root:{querySelector:() => ({}), prepend() {}},
+    CSS:{escape:v => v}, focusMeetingReportTopic:() => true, magazineElement:() => ({setAttribute() {}}),
+    openMeetingBriefEvidence:(_item, type, id) => calls.push([type, id]),
+  });
+  vm.runInContext('function renderSelection(firstGroupEvidence, record, options, previousPanel) {\n' + selection, c);
+  function check(expected, record = {}, options = {}, previousPanel = null, group = first) {
+    calls.length = 0;
+    c.renderSelection(group, record, options, previousPanel);
+    assert.deepEqual(calls, expected);
+  }
+  check([['topic_group', 'g1']]);
+  check([['summary_topic', 's1']], {_focus_topic_id:'issue'});
+  check([['topic_group', 'g2']], {}, {evidence:second});
+  check([['topic_group', 'g2']], {}, {}, {view:'structured', selection:second});
+  check([], {}, {}, {view:'structured', selection:null});
+  check([], {_focus_topic_id:'removed'});
+  check([], {}, {}, null, null);
+});

@@ -1,5 +1,11 @@
 # Data Model
 
+## 2026-11-21 — 장시간 발언의 자막 구간과 통합 결과
+
+`0069_structure_source_windows.sql`은 장시간 발언을 복구할 때 사용하는 두 개의 선택 필드를 추가한다. `meeting_topic_structures.original_source_snapshot`은 변환 직전의 전체 입력이며, `source_snapshot`에는 동일한 분석 구간과 그 구간에 걸치는 자막 및 버전 ID를 둔다. 신규 입력은 처음부터 구간별로 기록한다. `meeting_structure_requests.request_snapshot`과 요청 해시는 최초 요청 그대로 보존한다. `window_request`는 과거 분류 배치에서 원문 대조를 통과한 조회용 사본이다. 기존 배치 뷰는 사본이 있으면 이를 반환한다. 응답, 시도 순번, 사용량, 원문 버전은 그대로 보존한다.
+
+새 통합 결과의 `result`에는 입력 해시, 구조 ID, 처리 건수와 저장 형식을 기록한다. 보고서 본문은 원문 스냅샷과 완료 배치에서 재구성한다. 확정적인 저장 실패는 같은 입력·저장 형식에 대해 `blocked_profile` 및 사유를 기록한다.
+
 ## 2026-11-11 — 일회성 위원회 확장 설정과 표시 정보
 
 DB schema 변경 없음. `data/config/assembly_expansion.json` (`schema_version=assembly-expansion/1`)은 공식 `committee_id`(xbill), `channel_code`(xcode), `meeting_external_id`(xcgcd), `committee_name`, 시간대가 포함된 `capture_from/capture_until`, `enabled`와 공식 일정 확인 근거를 보존한다. 최대 수집 허용 창은 48시간이며 등록 도구의 기본 창은 지정일 08:00부터 다음 날 09:00 KST다.

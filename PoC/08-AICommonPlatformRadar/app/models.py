@@ -104,6 +104,22 @@ class AnalysisRun(Base):
     notice: Mapped[Notice] = relationship(back_populates="analysis_runs")
 
 
+class ClassificationProjection(Base):
+    """Rebuildable local read model; analysis_runs remains the source of truth."""
+    __tablename__ = "classification_projections"
+    __table_args__ = (Index("ix_classification_code_notice", "classification_code", "notice_id"),)
+
+    notice_id: Mapped[int] = mapped_column(ForeignKey("notices.id", ondelete="CASCADE"), primary_key=True)
+    classification_code: Mapped[str | None] = mapped_column(String(1), nullable=True)
+
+
+class ClassificationProjectionState(Base):
+    __tablename__ = "classification_projection_state"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    criteria_version: Mapped[str] = mapped_column(String(200))
+
+
 class NoticeDecision(Base):
     __tablename__ = "notice_decisions"
 

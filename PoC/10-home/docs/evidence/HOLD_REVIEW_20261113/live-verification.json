@@ -1,0 +1,24 @@
+{
+  "csv_rows": 480,
+  "unique_ids": 480,
+  "restored_error_rows": 50,
+  "stage_refs_present": 90,
+  "stage_body_present": 83,
+  "body_hash_failures": 0,
+  "business_changes_verified": 15,
+  "annotations": 409,
+  "report": {
+    "report_id": "EVIDENCE_REVIEW_20261112",
+    "status": "PRESENT",
+    "filename": "EVIDENCE_REVIEW_20261112.txt",
+    "original_name": "붙여넣은 텍스트.txt",
+    "byte_sha256": "d25ec4296283d0cd4bec307a5ad0bfe61ea54c51139e91e34b34f863c4ef5c9b",
+    "bytes": 459456,
+    "normalized_text_sha256": "b58e561adb36561d103364a8fcc52d323ab18ee0693f8a8e22db571ce34362d7",
+    "normalization": "UTF8_BOM_REMOVED_LF_ONLY_V1",
+    "origin": "USER_ATTACHMENT_ORIGINAL_BYTES",
+    "download_url": null,
+    "access": "PRIVATE_REVIEW_ARCHIVE",
+    "scope": "첨부된 원본 바이트. 별도로 변환·배포한 MD/PDF와 동일 파일이라고 추정하지 않음"
+  }
+}

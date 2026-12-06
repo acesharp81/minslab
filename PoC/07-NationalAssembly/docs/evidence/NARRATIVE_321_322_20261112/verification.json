@@ -1,0 +1,22 @@
+{
+  "broadcast_id": "88ce920d-5a06-4ae3-9cf1-1128095c5e3f",
+  "title": "제439회 국회 제8차 예산결산특별위원회",
+  "cause": "Long procedural point omitted; round-1 omission failure had no field repair candidate. Unchanged REVIEW_REQUIRED state was polled every five minutes.",
+  "before": 321,
+  "after": 322,
+  "unchanged_summaries": 321,
+  "unchanged_hash_verified": true,
+  "repaired_fields": 1,
+  "repair_model": "gpt-5.4-2026-03-05",
+  "repair_calls": 1,
+  "repair_elapsed_seconds": 9.725,
+  "finalization": "COMPLETED",
+  "public_brief_status": "READY",
+  "completed_at": "2026-11-11T23:39:09.452464+00:00",
+  "tests_passed": 54,
+  "prevention": [
+    "Round-1 semantic failures can reach bounded field repair",
+    "Shared omission validation preserves valid short empty fragments",
+    "Exhausted repair stores blocked IDs and uses six-hour review interval"
+  ]
+}

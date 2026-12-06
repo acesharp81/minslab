@@ -153,6 +153,12 @@ def verify_document(service,did,record,docs):
             if result['verdict']!='ERROR':result.update(effects=[],origin='EXISTING_BUSINESS_DECISION')
             return result
         return error_result('이 대상의 실행 결과 없음 · 미처리이며 근거 보류가 아님')
+    decision=doc.get('decision') or {}
+    if record.get('stage') in ('ERROR','ANALYSIS_ERROR') or record.get('verdict')=='HOLD':
+        try:newer=datetime.fromisoformat(decision.get('reviewed_at','')).timestamp()>float(record.get('created',float('inf')))
+        except (ValueError,TypeError):newer=False
+        if newer and doc['status'] in ('APPROVED','EXCLUDED') and not doc.get('source_changed') and not doc.get('link_changed') and decision.get('source_revision_no')==doc.get('source_revision_no'):
+            return verify_document(service,did,None,docs)
     if record.get('stage') in ('ERROR','ANALYSIS_ERROR'):return error_result(record.get('reason') or '모델 분석 실패')
     verdict=record.get('verdict');effects=record.get('effects',[]);decision=doc.get('decision') or {}
     base=dict(reason=record.get('reason',''),business_status=doc['status'],review_revision_no=doc['review_revision_no'],
@@ -174,13 +180,19 @@ def verify_document(service,did,record,docs):
             return error_result('자료 연결/제외의 저장 결과 불일치')
     if verdict=='YES' and not decision.get('project_ids'):return error_result('YES이나 연결된 사업 ID 없음')
     with service.sessions() as db:
-        project_ids=set(decision.get('project_ids',[]))|{e['project_id'] for e in effects if e['kind'] in ('REGISTER','POLICY')}
+        project_ids=set(decision.get('project_ids',[]))|{e['project_id'] for e in effects if e['kind'] in ('REGISTER','POLICY','POLICY_RELATION')}
         projects=set(db.scalars(select(Revision.entity_id).where(Revision.kind=='project',Revision.entity_id.in_(project_ids),Revision.superseded_at.is_(None)))) if project_ids else set()
         if projects!=project_ids:return error_result('등록/연결 대상 사업 원장 없음')
         for e in effects:
             if e['kind']=='POLICY':
                 m=db.scalar(select(Mapping).where(Mapping.project_id==e['project_id']))
                 if not m or m.status!='CONFIRMED' or m.policy_id!=e['policy_id']:return error_result('정책 귀속 원장 불일치')
+            if e['kind']=='POLICY_RELATION':
+                r=db.scalar(select(Revision).where(Revision.kind=='project_policy_relation',Revision.entity_id==e.get('relation_id'),Revision.superseded_at.is_(None)))
+                if not r or r.payload.get('relation_status')!='VERIFIED' or r.payload.get('project_id')!=e['project_id'] or r.payload.get('policy_id')!=e['policy_id'] or r.payload.get('metric_eligible') is not False:
+                    return error_result('검증된 정책 관련성 원장 불일치')
+                source=db.scalar(select(Revision).where(Revision.entity_id==r.payload['evidence_source_id'],Revision.superseded_at.is_(None)))
+                if not source or source.payload_hash!=r.payload['source_hash']:return error_result('정책 관련성 원문 변경 · 재검증 필요')
             if e['kind']=='STAGE':
                 r=db.scalar(select(Revision).where(Revision.kind=='stage_proposal',Revision.entity_id==e['id'],Revision.superseded_at.is_(None)))
                 if not r or r.payload.get('status')!='APPLIED':return error_result('단계 실적 제안이 실제 반영되지 않음')
@@ -233,7 +245,7 @@ def _advance(service,store,current=None):
         with store.db() as db:
             run=dict(db.execute('SELECT * FROM runs WHERE id=?',(rid,)).fetchone())
             if run['status'] in ('QUEUED','RUNNING','STOPPING'):return
-            config=json.loads(run['config']);records={r['subject']:dict(json.loads(r['payload']),run_id=rid) for r in db.execute("SELECT * FROM agent_results WHERE role='officer' AND run_id=? ORDER BY created",(rid,))}
+            config=json.loads(run['config']);records={r['subject']:dict(json.loads(r['payload']),run_id=rid,created=r['created']) for r in db.execute("SELECT * FROM agent_results WHERE role='officer' AND run_id=? ORDER BY created",(rid,))}
         docs={d['id']:d for d in queue(service,include_options=False)['items']}
         records=include_document_effects(records)
         for did in config['target_document_ids']:
@@ -279,7 +291,7 @@ def _advance(service,store,current=None):
         docs={d['id']:d for d in queue(service,include_options=False)['items']}
         with store.db() as db:
             slots=','.join('?' for _ in p['runs']) or 'NULL'
-            records={r['subject']:dict(json.loads(r['payload']),run_id=r['run_id']) for r in db.execute(f"SELECT * FROM agent_results WHERE role='officer' AND run_id IN ({slots}) ORDER BY created",p['runs'])}
+            records={r['subject']:dict(json.loads(r['payload']),run_id=r['run_id'],created=r['created']) for r in db.execute(f"SELECT * FROM agent_results WHERE role='officer' AND run_id IN ({slots}) ORDER BY created",p['runs'])}
         records=include_document_effects(records)
         for did in p['document_ids']:p['results'][did]=verify_document(service,did,records.get(did),docs)
         if latest(store)['status']=='PAUSED_USER':return

@@ -97,6 +97,22 @@ def made_progress(outcome: dict[str, Any]) -> bool:
                for batch in outcome.get('batches', []) if isinstance(batch, dict)) if isinstance(outcome.get('batches'), list) else False
 
 
+def deferred_outcome(outcome: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    """Exhausted semantic repairs need review, not an unchanged five-minute loop."""
+    exhausted = outcome.get('status') == 'REVIEW_REQUIRED' and bool(outcome.get('blocked_issues'))
+    blocked = outcome.get('status') == 'STORAGE_BLOCKED'
+    state = {'status': 'DEFERRED', 'last_result': outcome.get('status'),
+             'retry_after': ((now or datetime.now(timezone.utc))
+                             + (timedelta(hours=6) if exhausted or blocked else timedelta(minutes=5))).isoformat()}
+    if blocked:
+        state.update(wait_reason=outcome.get('reason') or 'STRUCTURE_STORAGE_REVIEW')
+    elif exhausted:
+        state.update(wait_reason='NARRATIVE_REPAIR_EXHAUSTED', blocked_issues=outcome['blocked_issues'])
+    elif outcome.get('reason'):
+        state['wait_reason'] = outcome['reason']
+    return state
+
+
 def completed_review_is_current(state: dict[str, Any], structure: dict[str, Any] | None) -> bool:
     """A corrected narrative invalidates the editorial pass over its old text."""
     if state.get('parent_review_status') not in {'READY', 'CACHED'}:
@@ -135,6 +151,9 @@ def process_one(broadcast_id: Any, *, request_limit: int = 4, batch_limit: int =
                 and state.get('monthly_credit_policy') != MONTHLY_CREDIT_POLICY)
             if retry and datetime.fromisoformat(retry) > datetime.now(timezone.utc) and not resume_new_credit_route:
                 return {'broadcast_id': str(broadcast_id), **state}
+            if progress.get('status') == 'STORAGE_BLOCKED':
+                return save({'phase': 'STRUCTURING', **deferred_outcome(
+                    {'status': 'STORAGE_BLOCKED', 'reason': state.get('wait_reason')})})
             if state.get('status') == 'COMPLETED' and completed_review_is_current(state, structure):
                 # A new batch may be semantically unchanged. Acknowledge it once,
                 # so the completed-report scan cannot starve unfinished reports.
@@ -172,10 +191,7 @@ def process_one(broadcast_id: Any, *, request_limit: int = 4, batch_limit: int =
             if state['status'] != 'COMPLETED' and made_progress(outcome):
                 state.update(status='PROCESSING')
             elif state['status'] != 'COMPLETED':
-                state.update(status='DEFERRED', retry_after=(datetime.now(timezone.utc)+timedelta(minutes=5)).isoformat(),
-                             last_result=outcome.get('status'))
-                if outcome.get('reason'):
-                    state['wait_reason'] = outcome['reason']
+                state.update(deferred_outcome(outcome))
             if state.get('phase') == 'ONTOLOGY' and pending and not ontology_review_worker.pending_items(structure, prior):
                 state.update(status='DEFERRED', retry_after=(datetime.now(timezone.utc)+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0).isoformat(), last_result='DAILY_REVIEW_ATTEMPTS')
             return save(state)

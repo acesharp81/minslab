@@ -7,6 +7,63 @@ from typing import Any
 from .topic_structure import digest
 
 
+def report_screen_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Slim transport for the web screen. Full audit data stays on the detail/evidence APIs."""
+    def visible(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: visible(v) for k, v in value.items() if k not in ('revision_ids', 'segment_ids')}
+        if isinstance(value, list):
+            return [visible(v) for v in value]
+        return value
+
+    default = record.get('brief')
+    aliases = [k for k in ('structured_brief', 'official_brief', 'provisional_brief')
+               if default is not None and record.get(k) is default]
+    return {**{k: visible(v) for k, v in record.items()
+               if k not in aliases and k != 'official_comparison_brief'}, 'brief_aliases': aliases}
+
+
+def cited_summary_excerpts(brief: dict, snapshot: dict, entity: dict, *, entity_type: str) -> list[dict]:
+    if entity_type == 'topic_group':
+        topic_ids = set(entity.get('topic_ids') or [])
+        topics = [topic for topic in brief.get('topics', []) if topic['id'] in topic_ids]
+        if len(topics) != len(topic_ids) or any(not topic.get('speaker_points') for topic in topics):
+            return []
+        wanted = {point['id'] for topic in topics for point in topic['speaker_points']}
+    else:
+        points = [entity] if entity_type == 'summary_speaker' else entity.get('speaker_points', [])
+        wanted = {key for point in points for key in point.get('source_point_ids', [])}
+    if not wanted:
+        return []
+    atoms = {atom['id']: atom for atom in snapshot['atoms']}
+    rows = {}
+    found = set()
+    for topic in brief.get('topics', []):
+        for point in topic.get('speaker_points', []):
+            if point['id'] not in wanted:
+                continue
+            span = point.get('evidence_span') or {}
+            atom = atoms.get(span.get('atom_id'))
+            start, end = span.get('start'), span.get('end')
+            if not atom or not isinstance(start, int) or not isinstance(end, int):
+                return []
+            a, b = start - atom['offset'], end - atom['offset']
+            if not (atom['evidence_id'] == span.get('evidence_id') and atom.get('content_hash')
+                    and atom['content_hash'] == span.get('content_hash') and 0 <= a < b <= len(atom['text'])
+                    and atom['text'][a:b] == span.get('quote')):
+                return []
+            found.add(point['id'])
+            key = (atom['sequence'], atom['evidence_id'], start, end)
+            rows[key] = {'utterance_id': atom['evidence_id'], 'start': start, 'end': end,
+                         'content_hash': atom['content_hash'], 'text': span['quote'],
+                         'source': 'LIVE_CITED_SPAN', 'authority_status': 'PROVISIONAL'}
+    if entity_type == 'topic_group':
+        cited_turns = {row['utterance_id'] for row in rows.values()}
+        if not set(entity.get('evidence_ids') or []).issubset(cited_turns):
+            return []
+    return [rows[k] for k in sorted(rows)] if found == wanted else []
+
+
 def report_summary(brief: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
     """Keep genuine stored summaries; never label a title fallback or quote as one."""
     topics = []

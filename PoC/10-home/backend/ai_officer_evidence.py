@@ -8,7 +8,7 @@ from .source_authority import authority
 
 def recover(service,doc,official_only=True,*,allow_existing=False):
     if official_only and authority(doc.get('evidence_url',''))!='OFFICIAL':raise ValueError('비공식 자료 · 공식 근거 추가 확보 필요')
-    fetcher=Fetcher(service.data_dir);raw=fetcher.get(doc['evidence_url'])
+    fetcher=Fetcher(service.data_dir);raw=fetcher.get(doc['evidence_url'],allow_pdf=authority(doc.get('evidence_url',''))=='OFFICIAL')
     # A redirect to an unofficial site cannot retain official-source status.
     if authority(doc.get('evidence_url',''))=='OFFICIAL' and authority(fetcher.last.get('url',''))!='OFFICIAL':raise ValueError('최종 원문이 공식 출처가 아닙니다')
     from .publication_capture import capture

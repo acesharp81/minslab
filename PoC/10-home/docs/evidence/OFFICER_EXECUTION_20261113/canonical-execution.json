@@ -1,0 +1,146 @@
+[
+  {
+    "project_id": "PRO_9ac25f1509bc7f37adddafd1",
+    "name": "인천가정2 B2",
+    "source_id": "PRO_1f7b4e6e8526c78ef164dd70",
+    "units": 308,
+    "date": "2025-06-30",
+    "before": {
+      "origin": "MANUAL",
+      "actor": "시스템 · 사용자 요청 기준 정정",
+      "reason": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정",
+      "changed_at": "2026-10-22T06:57:17.351718+00:00",
+      "batch_id": "measure-sequence-validated-20261022",
+      "input_rule": "SEQUENCE_VALIDATED_TARGET_ESTIMATE",
+      "input_basis": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정",
+      "inferred": true,
+      "authentication": "ADMIN",
+      "actor_basis": "사용자 지정 담당자 이름",
+      "event_date": "2025-06-30",
+      "units": 308,
+      "field_provenance": {
+        "event_date": {
+          "rule": "SOURCE_ACCEPTED",
+          "value": "2025-06-30",
+          "source_id": "lh_incheon_construction",
+          "source_entity_id": "PRO_f6fe760da2c698c308f46373",
+          "source_revision_no": 1,
+          "basis": "같은 사업·단계의 수집 측정값 우선 보존"
+        },
+        "units": {
+          "rule": "SEQUENCE_VALIDATED_TARGET_ESTIMATE",
+          "value": 308,
+          "target_stage": "CONSTRUCTION",
+          "target_field": "units",
+          "target_date": "2025-06-30",
+          "target_units": 308,
+          "target_revision_id": "54f0ce3c-9417-4c35-9425-869c84312961",
+          "sequence_evidence": {
+            "witness": {
+              "stage": "CONSTRUCTION",
+              "date": "2025-06-30",
+              "units": null,
+              "pct": null,
+              "exact": true,
+              "source_id": "lh_incheon_construction",
+              "source_entity_id": "PRO_f6fe760da2c698c308f46373",
+              "source_revision_no": 1
+            },
+            "lower_date": null,
+            "upper_date": "2025-06-30",
+            "basis": "같은 단계 또는 후행 단계의 확인 사건으로 도달 여부·날짜 경계·물량 검증"
+          },
+          "basis": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정"
+        }
+      }
+    },
+    "result": {
+      "id": "STA_47c7af8978918ff2b876a2ba",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_9ac25f1509bc7f37adddafd1",
+      "already_reflected": false
+    },
+    "reason": "기존 정책 CONFIRMED 대표 사업과 RELEASED 공정 원천을 시도·지구·블록·물량 및 2026-10-19 승인 연결 이력으로 재대조. RELEASED는 중복 집계 방지이며 정책 미귀속 사업이라는 뜻이 아님. 공식 LH 7월 DOCX 건축공사 행의 착공일 2025-06-30 확인. 기존 추정 착공값을 실제 확인 근거로 승격; 정책·프로그램·목표·누계 가산 없음."
+  },
+  {
+    "project_id": "PRO_3f8c1fea26831aa04fcfdcb7",
+    "name": "인천영종 A-24BL 아파트 건설공사 12공구",
+    "source_id": "PRO_9e0ff74c948175dffb824830",
+    "units": 641,
+    "date": "2025-06-30",
+    "before": {
+      "origin": "MANUAL",
+      "actor": "시스템 · 사용자 요청 기준 정정",
+      "reason": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정",
+      "changed_at": "2026-10-22T06:57:17.351718+00:00",
+      "batch_id": "measure-sequence-validated-20261022",
+      "input_rule": "SEQUENCE_VALIDATED_TARGET_ESTIMATE",
+      "input_basis": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정",
+      "inferred": true,
+      "authentication": "ADMIN",
+      "actor_basis": "사용자 지정 담당자 이름",
+      "event_date": "2025-06-30",
+      "units": 641,
+      "field_provenance": {
+        "event_date": {
+          "rule": "SOURCE_ACCEPTED",
+          "value": "2025-06-30",
+          "source_id": "lh_incheon_construction",
+          "source_entity_id": null,
+          "source_revision_no": null,
+          "basis": "같은 사업·단계의 수집 측정값 우선 보존"
+        },
+        "units": {
+          "rule": "SEQUENCE_VALIDATED_TARGET_ESTIMATE",
+          "value": 641,
+          "target_stage": "CONSTRUCTION",
+          "target_field": "units",
+          "target_date": "2025-06-30",
+          "target_units": 641,
+          "target_revision_id": "0aa66dfe-b927-42cf-8770-419a296e8404",
+          "sequence_evidence": {
+            "witness": {
+              "stage": "CONSTRUCTION",
+              "date": "2025-06-30",
+              "units": null,
+              "pct": null,
+              "exact": true,
+              "source_id": "lh_incheon_construction",
+              "source_entity_id": null,
+              "source_revision_no": null
+            },
+            "lower_date": null,
+            "upper_date": "2025-06-30",
+            "basis": "같은 단계 또는 후행 단계의 확인 사건으로 도달 여부·날짜 경계·물량 검증"
+          },
+          "basis": "수집 측정값 우선 보존 · 확인된 사건의 선후관계·물량에 합당한 미확보 항목만 같은 단계 목표값으로 추정"
+        }
+      }
+    },
+    "result": {
+      "id": "STA_d0c8d087487385dc61a27963",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_3f8c1fea26831aa04fcfdcb7",
+      "already_reflected": false
+    },
+    "reason": "기존 정책 CONFIRMED 대표 사업과 RELEASED 공정 원천을 시도·지구·블록·물량 및 2026-10-19 승인 연결 이력으로 재대조. RELEASED는 중복 집계 방지이며 정책 미귀속 사업이라는 뜻이 아님. 공식 LH 7월 DOCX 건축공사 행의 착공일 2025-06-30 확인. 기존 추정 착공값을 실제 확인 근거로 승격; 정책·프로그램·목표·누계 가산 없음."
+  },
+  {
+    "project_id": "PRO_421fe0f0243dd68b11f2712c",
+    "name": "인천계양 A9",
+    "source_id": "PRO_63647d3c6344c256c7c98313",
+    "units": 317,
+    "date": "2025-09-30",
+    "before": null,
+    "result": {
+      "id": "STA_2119f0b021da49b38615d5d7",
+      "status": "APPLIED",
+      "revision_no": 3,
+      "project_id": "PRO_421fe0f0243dd68b11f2712c",
+      "already_reflected": false
+    },
+    "reason": "기존 정책 CONFIRMED 대표 사업과 RELEASED 공정 원천을 시도·지구·블록·물량 및 2026-10-19 승인 연결 이력으로 재대조. RELEASED는 중복 집계 방지이며 정책 미귀속 사업이라는 뜻이 아님. 공식 LH 7월 DOCX 건축공사 행의 착공일 2025-09-30 확인. 기존 추정 착공값을 실제 확인 근거로 승격; 정책·프로그램·목표·누계 가산 없음. 전체 건축 475호 중 현재 정책 대표 사업은 공공분양 317호. LH 원문 공고 0000061083의 공급정보(325+105+45=475, 금회217+70+30=317)와 확인된 동일 블록 포함관계를 대조하여 공공분양 범위 317호만 적용. 158호는 이번 집계범위 확장 대상 아님."
+  }
+]

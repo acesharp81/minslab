@@ -66,3 +66,35 @@ def test_article_selector_excludes_recommendation_sidebar():
  raw=('<div class="news-contents"><div class="article">'+('공급 전망 자료이며 확인된 착공 실적과 구분합니다. '*4)+'</div></div><div class="itemContainer">다른 추천기사와 관련 없는 수치</div>').encode()
  _,body,_=text_content(raw)
  assert '공급 전망' in body and '추천기사' not in body
+
+
+def test_direct_official_pdf_retains_raw_hash_and_truncation(monkeypatch,tmp_path):
+ from types import SimpleNamespace
+ f=SimpleNamespace(folder=tmp_path,last=dict(url='https://www.lh.or.kr/download?id=1',sha256='a'*64))
+ monkeypatch.setattr('backend.publication_capture.pdf_text',lambda path:dict(text='공식 사업승인 원문과 물량의 범위는 별도로 확인해야 합니다. '*4,pages=35,truncated=True))
+ (_,body,truncated),meta=capture(b'%PDF-1.4',f.last['url'],f)
+ assert truncated and meta['sha256']=='a'*64 and meta['body_source']=='DIRECT_PDF_TEXT'
+ with pytest.raises(ValueError,match='공식 출처'):capture(b'%PDF-1.4','https://example.com/a.pdf',f)
+
+
+def test_cleanup_landing_follows_only_official_history(monkeypatch,tmp_path):
+ raw='<title>연희제1구역</title><a href="/cafe/mainIndx/cleanup-prtnelapse/vscr.do?bsnsPk=1">추진경과</a>'.encode()
+ class Fetcher:
+  folder=tmp_path;last=dict(url='https://cleanup.seoul.go.kr/cafe/mainIndx.do?cafeUrl=x',sha256='a'*64)
+  def get(self,url):
+   assert url.startswith('https://cleanup.seoul.go.kr/cafe/mainIndx/cleanup-prtnelapse/vscr.do?')
+   self.last=dict(url=url,sha256='b'*64)
+   return '<li class="foldings-li">사업시행인가 2026-10-12 [(변경)인가고시] 계획물량은 실제 사건 물량과 별도로 확인합니다.</li>'.encode()
+ (_,body,_),meta=capture(raw,Fetcher.last['url'],Fetcher())
+ assert '2026-10-12' in body and '연희제1구역' in body
+ assert meta['landing_page']['sha256']=='a'*64 and meta['sha256']=='b'*64
+ assert meta['body_source']=='CLEANUP_HISTORY_TEXT'
+
+@pytest.mark.parametrize('title,reason',[
+ ('서울 창업허브 입주기업 25개사 모집','NON_HOUSING_BUSINESS_TENANT'),
+ ('인천관광기업지원센터 신규 입주기업 모집','NON_HOUSING_BUSINESS_TENANT'),
+ ('행정복지센터 신축 착공','NON_HOUSING_INFRASTRUCTURE'),
+ ('보행교 신설과 공동주택 공급계획',None),
+ ('서울 주택가서 대마 재배한 일당 송치','NON_HOUSING_CRIME')])
+def test_non_housing_relevance_keeps_mixed_housing_stories(title,reason):
+ assert scope_exclusion(title)==reason

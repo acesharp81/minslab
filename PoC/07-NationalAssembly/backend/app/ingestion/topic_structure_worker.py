@@ -6,6 +6,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from psycopg.errors import ProgramLimitExceeded
 
 from ..config import get_settings
 from ..db.connection import connect
@@ -23,7 +24,7 @@ from ..services.structure_retry import retry_allowance
 from ..services.topic_structure import (
     build_snapshot, build_prompt, response_schema, validate_response, materialize, issue_catalog,
     consolidation_input, consolidation_prompt, consolidation_schema, apply_consolidation,
-    CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, preserve_unmergeable_issues,
+    CONSOLIDATION_BATCH, CONSOLIDATION_PROFILE, preserve_unmergeable_issues, WINDOW_PROFILE, SourceWindowMismatch,
 )
 
 
@@ -161,18 +162,12 @@ def consolidate_one(item: dict[str, Any], structure: dict[str, Any]) -> dict[str
     with connect(s.database_url) as c:
         repo = TopicStructureRepository(c)
         prior = repo.batches(structure_id)
-        snapshot = repo.snapshot(structure_id)
     attempts = [x for x in prior if x['index'] == CONSOLIDATION_BATCH]
-    atoms = snapshot['atoms']
-    by_id = {a['id']: a for a in atoms}
     facets = []
     # Use saved request partitions, including their original source positions.
-    with connect(s.database_url) as c:
-        rows = c.execute("SELECT request_snapshot,response FROM meeting_topic_structure_batches "
-                         "WHERE structure_id=%s AND status='READY' AND batch_index<100000 ORDER BY batch_index",
-                         (structure_id,)).fetchall()
-    for request, response in rows:
-        facets.extend(validate_response(response, request['atoms']))
+    for batch in prior:
+        if batch['status'] == 'READY' and batch['index'] < 100000:
+            facets.extend(validate_response(batch['response'], batch['request']['atoms']))
     items = consolidation_input(facets)
     matching = [x for x in attempts if x['request'].get('issues') == items
                 and x['request'].get('request_profile') == CONSOLIDATION_PROFILE]
@@ -250,10 +245,14 @@ def process_one(broadcast_id: Any, *, request_limit: int = 100, repair: bool = F
                                ('topic-structure:' + str(broadcast_id),)).fetchone()[0]
         if not locked:
             return {'status': 'BUSY', 'broadcast_id': str(broadcast_id)}
+        item = None
         try:
             with connect(s.database_url) as c:
                 item = MeetingBriefRepository(c).latest(broadcast_id)
                 repo = TopicStructureRepository(c)
+                existing = repo.existing(item) if item else None
+                if existing and existing[1] == WINDOW_PROFILE:
+                    return {'status': 'STORAGE_BLOCKED', 'broadcast_id': str(broadcast_id)}
                 current = repo.current(item) if item else None
                 repair_needed = bool(repair and current and current['topic_structure'].get('rejected'))
                 if current and not repair_needed and current['topic_structure'].get('consolidation_status') != 'COMPLETED':
@@ -264,21 +263,23 @@ def process_one(broadcast_id: Any, *, request_limit: int = 100, repair: bool = F
                                 (broadcast_id,)).fetchone()
                 if not row or row[0] != 'ENDED':
                     return {'status': 'LIVE_DEFERRED', 'broadcast_id': str(broadcast_id)}
-                transcript = LiveRepository(c).ended_transcript_snapshot(broadcast_id)
-                provider, model, prompt = summary_identity(s)
-                utterances = prepare_brief_utterances(
-                    c, broadcast_id, transcript['segments'], provider=provider, model=model,
-                    summary_prompt_version=prompt,
-                )
-                structure_id = repo.start(item, build_snapshot(item, utterances))
+                if existing and not existing[2]:
+                    structure_id = existing[0]
+                else:
+                    transcript = LiveRepository(c).ended_transcript_snapshot(broadcast_id)
+                    provider, model, prompt = summary_identity(s)
+                    utterances = prepare_brief_utterances(
+                        c, broadcast_id, transcript['segments'], provider=provider, model=model,
+                        summary_prompt_version=prompt, include_segment_ends=True,
+                    )
+                    structure_id = repo.start(item, build_snapshot(item, utterances))
                 snapshot = repo.snapshot(structure_id)
+                repo.prepare_windows(structure_id, broadcast_id, snapshot)
                 prior = repo.batches(structure_id)
             facets = []
             rejected = []
             requests = 0
             pool = clients()
-            if not pool:
-                return {'status': 'NO_PROVIDER', 'broadcast_id': str(broadcast_id)}
             atoms = snapshot['atoms']
             batches = []
             batch = []
@@ -298,6 +299,8 @@ def process_one(broadcast_id: Any, *, request_limit: int = 100, repair: bool = F
                 if completed:
                     facets.extend(validate_response(completed['response'], batch))
                     continue
+                if not pool:
+                    return {'status': 'NO_PROVIDER', 'broadcast_id': str(broadcast_id)}
                 if requests >= request_limit:
                     return {'status': 'PROCESSING', 'broadcast_id': str(broadcast_id),
                             'batch': index, 'batches': len(batches)}
@@ -356,6 +359,13 @@ def process_one(broadcast_id: Any, *, request_limit: int = 100, repair: bool = F
                     'consolidation': consolidation,
                     **{k: result['topic_structure'][k] for k in
                        ('source_atom_count', 'classified_atom_count', 'issue_count', 'parent_count', 'quality_status')}}
+        except (ProgramLimitExceeded, SourceWindowMismatch) as exc:
+            if item is None:
+                raise
+            reason = str(exc) if isinstance(exc, SourceWindowMismatch) else 'DATABASE_SIZE_LIMIT'
+            with connect(s.database_url) as c:
+                TopicStructureRepository(c).block_storage(item, reason)
+            return {'status': 'STORAGE_BLOCKED', 'reason': reason, 'broadcast_id': str(broadcast_id)}
         finally:
             lease.execute('SELECT pg_advisory_unlock(hashtext(%s))',
                           ('topic-structure:' + str(broadcast_id),))

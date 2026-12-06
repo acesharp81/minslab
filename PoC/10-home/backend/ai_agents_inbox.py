@@ -9,6 +9,22 @@ from .publication_review_export import cell
 from .publication_supplements import load as load_supplements, usable
 
 
+def stage_documents(service, proposals):
+ """Resolve one pinned bridge hop without replacing the proposal's source."""
+ from sqlalchemy import select,tuple_
+ from .db import Revision
+ result={p['id']:(p['source_ref']['id'],p['source_ref']['revision_no']) for p in proposals if p['source_ref']['kind']=='document_evidence'}
+ bridges=[p for p in proposals if p['source_ref']['kind']=='evidence_bridge']
+ if bridges:
+  with service.sessions() as db:
+   rows={(r.entity_id,r.revision_no):r for r in db.scalars(select(Revision).where(Revision.kind=='evidence_bridge',tuple_(Revision.entity_id,Revision.revision_no).in_([(p['source_ref']['id'],p['source_ref']['revision_no']) for p in bridges])))}
+  for p in bridges:
+   ref=p['source_ref'];r=rows.get((ref['id'],ref['revision_no']))
+   if r and r.payload_hash==ref['hash'] and str(r.payload.get('source_entity_id','')).startswith('DOC_'):
+    result[p['id']]=(r.payload['source_entity_id'],r.payload.get('source_revision_no'))
+ return result
+
+
 def decision_after(doc,created):
  try:return datetime.fromisoformat((doc.get('decision') or {}).get('reviewed_at','')).timestamp()>=created
  except (ValueError,TypeError):return False
@@ -57,6 +73,8 @@ def items(service,store,role,evidence_export=False):
    from .stage_reconciliation import list_items, LIVE
    from .publication_evidence import safe_value
    proposals=list_items(service,include_proof=evidence_export);by_id={p['id']:p for p in proposals}
+   stage_sources=stage_documents(service,proposals) if evidence_export else {}
+   stage_supplements=load_supplements(service,list({v[0] for v in stage_sources.values()})) if evidence_export else {}
    for r in results:
     ids=[p['id'] for p in r.get('stage_proposals',[])]
     if ids and all(by_id.get(pid,{}).get('status') in ('APPLIED','DISMISSED') for pid in ids):
@@ -66,6 +84,19 @@ def items(service,store,role,evidence_export=False):
     researched=next((r for r in results if r['subject']==p['id'] and r.get('stage') in ('STAGE_RESEARCH','STAGE_RESEARCH_ERROR')),None)
     if researched:
      researched.update(title=p['project_name']+' · '+p['stage_label']+' 재조사',url=p['url'],candidate=p)
+     # Research output and the original proposal have different evidence. Keep
+     # both pinned; an empty new search must not erase the original source ref.
+     researched['result']=dict(researched.get('result') or {},candidate=p)
+     researched['cross_review']=p.get('cross_review',{})
+     recovery_source=stage_sources.get(p['id'])
+     recovered=stage_supplements.get(recovery_source[0]) if recovery_source else None
+     if recovered and not researched.get('body_text'):
+      researched.update(body_text=recovered['body_text'],body_ref=dict(recovered['evidence_ref'],kind='publication_supplement'),
+       body_origin='공식 원문 복구 · 단계 재검증 필요',body_source_revision_no=recovered['source_revision_no'],
+       source_revision_no=recovery_source[1],reanalysis_required=True)
+      researched['result']['body_status']='RECOVERED_TEXT_REQUIRES_REVALIDATION'
+     if p['status'] in ('APPLIED','DISMISSED'):
+      researched.update(state='DONE',verdict='YES' if p['status']=='APPLIED' else 'NO',stage='STAGE_RESOLVED',reason='단계별 실적 제안 처리 완료 · 승인·제외 이력 확인')
      continue
     results.append(dict(role=role,subject=p['id'],state='HOLD' if p['status'] in LIVE else 'DONE',stage='STAGE_REVIEW',
      title=p['project_name']+' · '+p['stage_label']+' 실적 반영',url=p['url'],reason=' / '.join(p['blockers']+p['review_reasons']) or p['status'],
@@ -137,12 +168,12 @@ def export_csv(service,store,role='all',unique=False,verdict='HOLD'):
  if verdict not in ('ALL','YES','NO','HOLD','ERROR') or verdict!='HOLD' and role!='officer':raise ValueError('업무담당자 결정 범위를 확인하세요')
  rows=[]
  for selected in ('collection','officer') if role=='all' else (role,):
-  rows.extend(r for r in items(service,store,selected,evidence_export=True) if (r['state']=='HOLD' if verdict=='HOLD' else verdict=='ALL' or r.get('verdict')==verdict))
+  rows.extend(r for r in items(service,store,selected,evidence_export=True) if (r['state'] in ('HOLD','ERROR') if verdict=='HOLD' else verdict=='ALL' or r.get('verdict')==verdict))
  from .hold_evidence_integrity import package as integrity_package, load_registry, references
  registry=load_registry(service,[ref for row in rows for ref in references(dict(row.get('result') or {},body_ref=row.get('body_ref') or (row.get('result') or {}).get('body_ref'),body_refs=row.get('body_refs',[])))])
  groups={}
  for index,r in enumerate(rows):groups.setdefault(r['subject'] if unique else str(index),[]).append(r)
- output=io.StringIO(newline='');writer=csv.writer(output);writer.writerow([('판단사유' if verdict!='HOLD' and f=='보류사유' else f) for f in FIELDS]+['합쳐진기록수','에이전트별기록_JSON'])
+ output=io.StringIO(newline='');writer=csv.writer(output);writer.writerow([('판단사유' if verdict!='HOLD' and f=='보류사유' else f) for f in FIELDS]+['합쳐진기록수','에이전트별기록_JSON','미완료구분','실행오류수'])
  encode=lambda x:json.dumps(safe_value(x),ensure_ascii=False)
  for group in groups.values():
   # Keep every role's assessment, while including the longest available body once.
@@ -150,6 +181,7 @@ def export_csv(service,store,role='all',unique=False,verdict='HOLD'):
   if r.get('role')=='officer':result.update(verdict=r.get('verdict','HOLD'),missing_evidence=r.get('missing_evidence',[]),retry_after=r.get('retry_after'),effects=r.get('effects',[]),deferred_actions=r.get('deferred_actions',[]))
   package=integrity_package(original,group,registry)
   r['body_text']=package['body']
+  if not r['subject'].startswith('STA_') and package['body_quality']=='BOILERPLATE':result['body_status']='BODY_NOT_ARTICLE'
   if result.get('evidence_package'):result['evidence_package']=package
   record_summaries=[{k:v for k,v in x.items() if k not in ('body_text','cross_review')} for x in group] if unique else []
   values=[' + '.join(dict.fromkeys(ROLES[x['role']] for x in group)),r['subject'],r.get('title'),{'YES':'Yes · 업무 반영 완료','NO':'No · 제외 확정','HOLD':'보류 · 추가 자료 확보 후 재판단','ERROR':'실행 오류 · 재시도 필요'}.get(r.get('verdict'),'보류') if r.get('role')=='officer' else '판단보류 · 사람 개입 필요',r.get('stage'),
@@ -158,6 +190,7 @@ def export_csv(service,store,role='all',unique=False,verdict='HOLD'):
     r.get('business_status_label',''),r.get('business_reason',''),r.get('body_origin','AI 수집'),r.get('manual_summary',''),
     'STAGE' if r['subject'].startswith('STA_') else 'DOCUMENT',result.get('body_status',('STALE_TEXT' if r.get('body_source_revision_no') and r.get('body_source_revision_no')!=r.get('source_revision_no') else 'TEXT_AVAILABLE') if r.get('body_text') else 'MISSING'),json.dumps(package,ensure_ascii=False),
     result.get('event_group',''),encode(result.get('duplicate_ids',[])),encode(result.get('different_value_ids',[])),encode(r.get('cross_review',{})),
-    bool(r.get('reanalysis_required')),bool(result.get('auto_eligible')),len(group),encode(record_summaries)]
+    bool(r.get('reanalysis_required')),bool(result.get('auto_eligible')),len(group),encode(record_summaries),
+    '실행 오류 포함 · 재시도 필요' if any(x['state']=='ERROR' for x in group) else '판단보류' if any(x['state']=='HOLD' for x in group) else '처리 완료',sum(x['state']=='ERROR' for x in group)]
   writer.writerow([cell(v) for v in values])
  return '\ufeff'+output.getvalue()

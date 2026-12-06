@@ -13,7 +13,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, aliased, selectinload
 
 from ..db import get_db
-from ..models import AnalysisRun, Attachment, Notice, NoticeDecision
+from ..models import AnalysisRun, Attachment, ClassificationProjection, Notice, NoticeDecision
 from ..services.analyzer import (
     CLASSIFICATION_LABELS,
     CURRENT_CRITERIA_VERSION,
@@ -243,13 +243,30 @@ _classification_cache_key: tuple[int, int] | None = None
 _classification_cache_by_code: dict[str, frozenset[int]] = {}
 
 
-def current_classification_notice_ids(db: Session) -> dict[str, frozenset[int]]:
-    """Return append-only classification projections cached by latest run id.
+def projected_classification_condition(db: Session, codes: set[str]):
+    if db.get_bind().dialect.name == "sqlite":
+        return Notice.id.in_(select(ClassificationProjection.notice_id).where(
+            ClassificationProjection.classification_code.in_(codes),
+        ))
+    return current_classification_condition(codes)
 
-    The dashboard asks for several classification groups in one render. Building
-    this projection once avoids repeating the correlated JSON history lookup for
-    every count and list query while preserving the existing filter semantics.
+
+def current_classification_notice_ids(db: Session) -> dict[str, frozenset[int]]:
+    """Read the durable SQLite index; retain the legacy cache for PostgreSQL.
+
+    Dashboard queries use projected_classification_condition directly, so they
+    do not load this full ID map at all.
     """
+    # The durable SQLite read model is maintained in the same transaction as
+    # analysis writes. There is no process-local cache to invalidate or rebuild.
+    if db.get_bind().dialect.name == "sqlite":
+        by_code: dict[str, set[int]] = {}
+        for notice_id, code in db.execute(select(
+            ClassificationProjection.notice_id, ClassificationProjection.classification_code,
+        ).where(ClassificationProjection.classification_code.is_not(None))):
+            by_code.setdefault(code, set()).add(notice_id)
+        return {code: frozenset(ids) for code, ids in by_code.items()}
+
     global _classification_cache_key, _classification_cache_by_code
     latest_run_id = int(db.scalar(select(func.max(AnalysisRun.id))) or 0)
     cache_key = (id(db.get_bind()), latest_run_id)
