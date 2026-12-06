@@ -268,3 +268,48 @@ def test_validation_field_repair_is_bounded_and_preserves_good_fields():
     history += [{'index': 400004, 'attempt': n, 'status': 'FAILED', 'error': 'NARRATIVE_UNSUPPORTED_LANGUAGE',
                  'request': deepcopy(request), 'response': deepcopy(bad)} for n in range(1, 10)]
     assert pending_batches([item], history) == ([], [item['id']])
+
+
+def test_omitted_long_point_after_first_correction_repairs_only_invalid_field():
+    from app.services.structured_narrative import validation_field_plan, merge_field_repair
+    item = {'id': 'topic', 'title': '거점대학 지원', 'fingerprint': 'same-source', 'points': [
+        {'id': 'long', 'atom_id': 'a-long', 'quote': '이제 가급적 자정 안에는 회의를 끝냈으면 좋겠습니다. 시간을 엄격하게 지켜 주시면 고맙겠습니다. 의석과 마음을 정돈해 주시기 바랍니다. 회의를 속개하겠습니다. 질의를 계속하겠습니다. 다음 위원님 질의해 주십시오.'},
+        {'id': 'fragment', 'atom_id': 'a-short', 'quote': '해서 그러면'},
+        {'id': 'good', 'atom_id': 'a-good', 'quote': '지역 거점대학을 지원해 주시기 바랍니다.'}],
+        'contexts': [{'atom_id': 'a-long', 'text': '원문 문맥은 같은 atom_id로 연결한다.', 'before': '', 'after': ''}]}
+    row = {'summary': '지역 거점대학에 대한 지원 필요성이 제기됐다.',
+           'points': {'long': '', 'fragment': '', 'good': '지역 대학에 대한 지원을 요청했다.'}}
+    with pytest.raises(ValueError, match='NARRATIVE_SUBSTANTIVE_SOURCE_OMITTED'):
+        validate([item], {'topic': row})
+    history = []
+    for repair in (0, 1):
+        request = {'profile': PROFILE, 'schema_revision': 2, 'validation_revision': 2, 'issues': [item]}
+        if repair: request['repair_round'] = repair
+        history += [{'index': 400001 + repair, 'attempt': attempt, 'status': 'FAILED',
+                     'error': 'NARRATIVE_SUBSTANTIVE_SOURCE_OMITTED', 'request': deepcopy(request),
+                     'response': {'topic': deepcopy(row)}} for attempt in range(1, 4)]
+    plan = validation_field_plan(item, history)
+    assert plan['fields'] == ['long']
+    assert plan['contexts'] == item['contexts']
+    requests, blocked = pending_batches([item], history)
+    assert not blocked and len(requests) == 1 and requests[0]['repair_round'] == 4
+    repaired = merge_field_repair(plan, {'long': '회의를 다시 열고 질의 시간을 지키도록 안내한 뒤 다음 위원의 질의를 요청했다.'})
+    assert validate([item], repaired)
+    assert repaired['topic']['points']['fragment'] == ''
+    assert repaired['topic']['points']['good'] == row['points']['good']
+    assert repaired['topic']['summary'] == row['summary']
+    history += [{'index': 400004, 'attempt': attempt, 'status': 'FAILED',
+                 'error': 'NARRATIVE_SUBSTANTIVE_SOURCE_OMITTED', 'request': deepcopy(requests[0]),
+                 'response': {'topic': deepcopy(row)}} for attempt in range(1, 10)]
+    assert pending_batches([item], history) == ([], ['topic'])
+
+
+def test_valid_source_only_candidate_does_not_create_spurious_field_repairs():
+    from app.services.structured_narrative import validation_field_plan
+    _, items, _ = fixture()
+    item = items[0]
+    row = {'summary': '', 'points': {'p0': ''}}
+    assert validate([item], {item['id']: row})
+    history = [{'status': 'FAILED', 'request': {'profile': PROFILE, 'repair_round': 1, 'issues': [item]},
+                'response': {item['id']: row}, 'index': 400001, 'attempt': 1}]
+    assert validation_field_plan(item, history) is None

@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from sqlalchemy import select, tuple_
 from .db import Revision
-from .publication_evidence import redact, safe_value
+from .publication_evidence import redact, safe_value, text_quality
 from .publication_review_export import cell
 
 VERSION='HOLD_EXPORT_UTF8_V2'
@@ -38,7 +38,10 @@ def quote_check(body,quote):
                 unverifiable_reason=None if anchor else '본문 미확보' if not body else '현재 본문에서 재현되지 않음 · 다른 판본/첨부 대조 필요')
 
 def references(result):
-    return [r for r in [result.get('source_ref'),result.get('body_ref'),*result.get('related_refs',[]),*result.get('body_refs',[])] if r and r.get('kind') in KINDS]
+    candidate=result.get('candidate') or {}
+    values=[result.get('source_ref'),result.get('body_ref'),*result.get('related_refs',[]),*result.get('body_refs',[]),
+            candidate.get('source_ref'),candidate.get('body_ref'),*candidate.get('related_refs',[])]
+    return list({(r['kind'],r['id'],r.get('revision_no'),r.get('hash')):r for r in values if r and r.get('kind') in KINDS}.values())
 
 def load_registry(service,refs):
     ids={r['id'] for r in refs if r.get('kind') in KINDS}
@@ -111,7 +114,7 @@ def package(row,group,registry):
     current_refs={(e['current_ref']['kind'],e['current_ref']['id']):e['current_ref'] for e in entries if e['current_ref']}
     transitions=[dict(previous_ref=r,current_ref=current_refs.get((r['kind'],r['id'])),changed=r.get('hash')!=current_refs[(r['kind'],r['id'])]['hash'])
         for r in old if (r['kind'],r['id']) in current_refs]
-    selected=result.get('source_ref') or row.get('body_ref')
+    selected=result.get('source_ref') or row.get('body_ref') or (result.get('candidate') or {}).get('source_ref')
     prior=(row.get('cross_review') or {}).get('selected_source_ref')
     previous_current=next((r for r in old if selected and r['id']==selected['id'] and r['kind']==selected['kind']),None)
     compare=lambda a,b: all(a.get(k)==b.get(k) for k in ('kind','id','revision_no','hash'))
@@ -136,11 +139,12 @@ def package(row,group,registry):
         body_origin=row.get('body_origin','단계 제안 저장 본문' if row['subject'].startswith('STA_') else 'AI 수집'),
         body_source_revision_no=row.get('body_source_revision_no'),
         body_current=row.get('body_source_revision_no')==row.get('source_revision_no') if row.get('body_source_revision_no') else None,
-        body=body,stored_body_sha256=sha(raw),redacted_body_sha256=sha(redact(raw)),exported_body_sha256=sha(body),
+        body=body,body_quality=text_quality(raw,row.get('title','')),stored_body_sha256=sha(raw),redacted_body_sha256=sha(redact(raw)),exported_body_sha256=sha(body),
         hash_basis=dict(field='수집본문',encoding='UTF-8',normalization_version=VERSION,formula_escaped=cell(redact(raw))!=redact(raw),
             stages=['저장 본문','개인정보 비식별·개행 정규화','CSV 수식보호'],
             raw_artifact_sha256=next((e['metadata'].get('raw_sha256') for e in entries if e['requested_ref']['id']==(row.get('body_ref') or result.get('body_ref') or {}).get('id')),None)),
         quote_checks=checks,evidence_registry=entries,reference_transitions=transitions,
+        candidate_evidence=safe_value((result.get('candidate') or {}).get('evidence_package') or {}),
         business_status=row.get('business_status'),agent_state=row.get('state'),metric_approved=False,
         business_decision_trace=safe_value(row.get('business_decision_trace') or {}),reference_validation=reference_validation,
         structured_events=events,

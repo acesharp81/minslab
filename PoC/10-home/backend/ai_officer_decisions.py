@@ -35,6 +35,8 @@ class NewProject(Strict):
  units_quote:str=Field(max_length=2000)
 
 class PolicyLink(Strict):
+ link_kind:Literal['PRIMARY_MEMBERSHIP','POLICY_APPLIED','POLICY_RELATED']='PRIMARY_MEMBERSHIP'
+ program_id:str|None=None
  project_key:str
  policy_id:str
  quote:str=Field(min_length=1,max_length=2000)
@@ -76,10 +78,12 @@ evidence_document_id에는 주 원문 document_id 또는 proof_documents 중 실
 YES는 기존 project_ids 연결, 또는 공식 원문에 사업명·구체 주소가 명시되고 기존 사업과 중복되지 않는 new_projects 등록과 연결까지 실행된다.
 복수 사업은 각각 식별한다. 신규 key는 임시 식별자이고 기존 ID를 만들어 쓰지 않는다. 기존 후보가 있는데 사업명이 조금 다르다고 새로 등록하지 않는다.
 new_projects의 planned_units는 전체 사업 목표만 쓰며 잔여·재모집·예비·이번 분양은 전체 사업량이 아니다. 모르면 null. 주소·사업번호도 임의 조합하지 않는다.
-공식 자료에 개별 사업과 정책 귀속이 직접 명시된 경우에만 policy_links를 작성한다. 광역 지구 이름·정책수단·정책 시행 이후라는 이유만으로 귀속시키지 않는다.
+policy_links의 PRIMARY_MEMBERSHIP과 POLICY_APPLIED는 공식 자료에 개별 사업과 정책 귀속·적용이 직접 명시된 경우만 작성한다. POLICY_RELATED는 공식 본문에서 개별 사업과 사업유형을 확인하고 제공된 확정 프로그램의 정책수단과 일치할 때만 선택한다. 제목 유사만으로 만들지 않으며 관련성은 주된 귀속·실적 승인이 아니다. 광역 지구 이름·정책수단·정책 시행 이후라는 이유만으로 귀속시키지 않는다.
+개별 제도 적용 관계만 확인되거나 다른 주된 정책 귀속이 있으면 policy_links의 link_kind=POLICY_APPLIED와 제공된 program_id를 선택한다. 이 관계는 원래 정책 귀속과 KPI를 변경하지 않는다. 단순히 사업유형이 같다는 이유로 개별 적용을 확정하지 않는다. PRIMARY_MEMBERSHIP에도 제공된 확정 program_id를 선택한다. 주된 정책 귀속을 직접 증명하고 기존 귀속과 충돌하지 않을 때만 사용한다.
 사업명과 독립 주소/사업번호/블록 또는 이미 확인된 자료 연결을 대조한다. 인용은 original_text의 연속 문자열을 그대로 복사한다.
 실제 사건은 stage_events에 전체/부분 범위·일자·물량·정확한 인용을 기록한다. 날짜와 물량을 같은 사업에 결합해 인용한다. 계획·예정·보상·공고게시일을 실제 착공으로 쓰지 않는다.
 계획/참고자료도 사업에 유효하게 연결되면 YES이며 stage_events=[]다. 실제 실적이 없다는 이유만으로 자료를 NO 또는 HOLD로 보내지 않는다.
+기업 입주·창업공간·공공청사·교량·항만·봉사 참가인원은 주택공급 사건이나 호수가 아니다. 공가매각·분양전환 후 잔여 재고는 신규 착공·준공 실적으로 산입하지 않는다. 총 사업량과 이번 모집량, 분양·임대 유형은 포함 관계를 보존한다.
 NO는 비주택/행정홍보 등 사업 자료가 아님을 원문에서 확인한 경우다. 근거 부족, 미등록 사업, 실제 달성 미확인, 정책 귀속 미확인은 NO가 아니다.
 HOLD에는 missing_evidence의 항목·필요내용·찾을 출처·어떤 변화가 있으면 재판단할지를 반드시 구체적으로 작성한다. '담당자 확인 필요'만으로 끝내지 않는다.
 기존 확정값과 충돌하면 충돌 원문을 대조할 근거가 있을 때만 정정한다. 확신 점수로 기존 사실을 지우지 않는다.
@@ -200,9 +204,12 @@ def preflight(decision,doc,body,projects,policies):
   if p['planned_units'] is not None:
    q=p['units_quote']
    if not quote_exact(q,body) or not name_in(p['name'],q) or not re.search(r'(?:총|전체)\s*'+str(p['planned_units'])+r'\s*(?:호|세대|가구)',q.replace(',','')) or re.search(r'잔여|예비|재모집|추가모집|정정',q):raise Pending('신규 사업 전체 목표량을 명시한 인용 필요 · 부분 모집량은 목표량으로 등록하지 않음')
+ from .project_policy_relations import policy_named
  for link in decision['policy_links']:
   policy=next((p for p in policies if p['policy_id']==link['policy_id']),None);q=link['quote']
-  if not policy or link['project_key'] not in keys or not quote_exact(q,body) or not name_in(names[link['project_key']],q) or normalized(policy['name']) not in normalized(q) or not re.search(r'대상|포함|선정|편입|추진',q) or re.search(r'미포함|제외|검토\s*중|예정',q):raise Pending('개별 사업을 해당 정책 대상으로 명시한 공식 인용 필요')
+  if not policy or link['project_key'] not in keys or not quote_exact(q,body) or not name_in(names[link['project_key']],q):raise Pending('정책 관계에는 동일 개별 사업의 공식 인용이 필요합니다')
+  if link.get('link_kind')!='POLICY_RELATED' and (not policy_named(policy['policy_id'],policy['name'],q) or not re.search(r'대상|포함|선정|편입|추진|적용',q) or re.search(r'미포함|제외|미적용|적용되지|검토\s*중|예정',q)):
+   raise Pending('개별 사업을 해당 정책 대상으로 명시한 공식 인용 필요')
  for event in decision['stage_events']:
   if event['project_key'] not in keys:raise Pending('단계 사건의 사업이 자료 연결 대상에 없음')
   if not quote_exact(event['date_quote'],body) or not quote_exact(event['units_quote'],body):raise Pending('단계별 날짜·물량 원문 인용 필요')
@@ -276,9 +283,19 @@ def apply(service,doc,body,analysis,decision,projects,policies,reference_doc=Non
    for link in decision['policy_links']:
     p=selected[link['project_key']]
     with scoped.sessions() as db:m=db.scalar(select(Mapping).where(Mapping.project_id==p['id']));revision=m.revision_no
-    result=scoped.confirm_mapping(p['id'],link['policy_id'],revision,'CONFIRMED',ACTOR+' · '+link['quote'],doc['evidence_url'])
+    if link.get('link_kind') in ('POLICY_APPLIED','POLICY_RELATED'):
+     from .project_policy_relations import save_verified
+     result=save_verified(scoped,project_id=p['id'],policy_id=link['policy_id'],program_id=link.get('program_id'),document_id=doc['id'],source_revision_no=doc['source_revision_no'],quote=link['quote'],body=body,actor=ACTOR,reason=decision['reason'],link_kind=link['link_kind'])
+    else:
+     program_id=link.get('program_id') or m.program_id
+     if not program_id:raise Pending('정책 귀속에는 해당 정책의 확정 프로그램 선택이 필요합니다')
+     from .db import ProgramMapping
+     with scoped.sessions() as db:parent=db.get(ProgramMapping,program_id)
+     if not parent or parent.policy_id!=link['policy_id'] or parent.status!='CONFIRMED':raise Pending('정책과 프로그램의 확정 연결 대조 필요')
+     if m.policy_id not in (None,'UNASSIGNED',link['policy_id']):raise Pending('기존 주된 정책 귀속과 충돌 · 제도 적용은 POLICY_APPLIED로 분리')
+     result=scoped.confirm_project_program(p['id'],program_id,revision,'CONFIRMED',ACTOR+' · '+link['quote'],doc['evidence_url'])
     if result.get('conflict'):raise Pending('정책 연결 동시 변경')
-    effects.append(dict(kind='POLICY',verdict='YES',project_id=p['id'],policy_id=link['policy_id']))
+    effects.append(dict(kind='POLICY_RELATION' if link.get('link_kind') in ('POLICY_APPLIED','POLICY_RELATED') else 'POLICY',verdict='YES',project_id=p['id'],policy_id=link['policy_id'],program_id=link.get('program_id'),relation_id=result.get('id'),metric_eligible=False))
    if decision['stage_events']:
     from .stage_reconciliation import from_ai,list_items,decide
     for event in decision['stage_events']:
@@ -299,6 +316,9 @@ def apply(service,doc,body,analysis,decision,projects,policies,reference_doc=Non
 
 
 def execute(service,store,run,doc,body,analysis,candidates,all_projects,invoke,docs=None,analyses=None,supplements=None,sources=None):
+ from .db import ProgramMapping
+ with service.sessions() as db:
+  programs=[dict(id=p.id,name=p.name,policy_id=p.policy_id) for p in db.scalars(select(ProgramMapping).where(ProgramMapping.status=='CONFIRMED'))]
  policies=[dict(policy_id=p['policy_id'],name=p['name']) for p in service.mapping_policies() if p.get('monitor_kind')=='POLICY']
  from .ai_officer_review import effective_analysis,candidate_projects
  proofs={}
@@ -313,7 +333,7 @@ def execute(service,store,run,doc,body,analysis,candidates,all_projects,invoke,d
  for _,did,d,a,b in sorted(ranked,key=lambda x:(-x[0],x[1]))[:3]:proofs[did]=dict(doc=d,analysis=a,body=b)
  candidates=candidate_projects(all_projects,body+' '.join(p['body'] for p in proofs.values()),doc)
  context=dict(document_id=doc['id'],proof_documents=[dict(document_id=did,url=p['doc']['evidence_url'],title=p['doc']['title'],original_text=p['body']) for did,p in proofs.items()],candidates=[{k:p.get(k) for k in ('id','name','address','project_no','source_object_id','block','block_name','planned_units')} for p in candidates],
-  policies=policies,authority=doc['authority'],previous_decision=doc.get('decision'),contract=CONTRACT)
+  policies=policies,programs=programs,authority=doc['authority'],previous_decision=doc.get('decision'),contract=CONTRACT)
  model=run['config']['selected_model'];schema=decision_schema([doc['id'],*proofs],[p['id'] for p in candidates])
  payload=dict(evidence=[],passes=[],decision_attempts=[],model_analyzed=True)
  from .ai_collection_models import ModelResponseError,ModelProviderError

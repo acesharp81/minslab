@@ -1,0 +1,82 @@
+[
+  {
+    "project": "PRO_fe4aa9d7d9211312f996dec5",
+    "stage": "APPROVAL",
+    "fields": [
+      {
+        "label": "인허가 · 측정값 · 일자",
+        "value": "2022-01-06",
+        "matched": true
+      },
+      {
+        "label": "인허가 · 측정값 · 호수",
+        "value": 463,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "project": "PRO_b2a3fc2ab9bda6c7ffaa3b0e",
+    "stage": "CONSTRUCTION",
+    "fields": [
+      {
+        "label": "착공 · 측정값 · 일자",
+        "value": "2024-07-10",
+        "matched": true
+      },
+      {
+        "label": "착공 · 측정값 · 호수",
+        "value": 1198,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "project": "PRO_1f7b4e6e8526c78ef164dd70",
+    "stage": "CONSTRUCTION",
+    "fields": [
+      {
+        "label": "착공 · 측정값 · 일자",
+        "value": "2025-06-30",
+        "matched": true
+      },
+      {
+        "label": "착공 · 측정값 · 호수",
+        "value": 308,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "project": "PRO_9e0ff74c948175dffb824830",
+    "stage": "CONSTRUCTION",
+    "fields": [
+      {
+        "label": "착공 · 측정값 · 일자",
+        "value": "2025-06-30",
+        "matched": true
+      },
+      {
+        "label": "착공 · 측정값 · 호수",
+        "value": 641,
+        "matched": true
+      }
+    ]
+  },
+  {
+    "project": "PRO_63647d3c6344c256c7c98313",
+    "stage": "CONSTRUCTION",
+    "fields": [
+      {
+        "label": "착공 · 측정값 · 일자",
+        "value": "2025-09-30",
+        "matched": true
+      },
+      {
+        "label": "착공 · 측정값 · 호수",
+        "value": 475,
+        "matched": true
+      }
+    ]
+  }
+]

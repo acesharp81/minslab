@@ -62,8 +62,8 @@ def _store_statistics(period: str, version: tuple, result: dict) -> dict:
 def _refresh_statistics(period: str) -> None:
     try:
         with SessionLocal() as db:
-            result = build_statistics(db, period=period)
             version = _statistics_source_version(db)
+            result = build_statistics(db, period=period)
         _store_statistics(period, version, result)
     except Exception:
         logger.exception("PoC08 statistics cache refresh failed", extra={"period": period})
@@ -89,11 +89,13 @@ def _schedule_statistics_refresh(period: str) -> None:
 def prewarm_statistics(periods: tuple[str, ...] = ("30d",)) -> None:
     """Build snapshots before users open the statistics page."""
     for period in periods:
-        with SessionLocal() as db:
-            result = build_statistics(db, period=period)
-            version = _statistics_source_version(db)
-        _store_statistics(period, version, result)
-        _release_statistics_memory()
+        with _statistics_cache_lock:
+            if period in _statistics_refreshing:
+                continue
+            _statistics_refreshing.add(period)
+        # Share the in-flight guard with HTTP-triggered refreshes. One builder
+        # per period prevents competing full scans after a batch completes.
+        _refresh_statistics(period)
 
 
 def _cached_statistics(db: Session, period: str) -> dict:

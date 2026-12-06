@@ -1,0 +1,14 @@
+[
+  {
+    "service": "poc07-national-assembly-api",
+    "image": "poc07-narrative-api:20261112",
+    "env_command_mounts_preserved": true,
+    "running": true
+  },
+  {
+    "service": "poc07-national-assembly-meeting-brief-worker",
+    "image": "poc07-narrative-meeting-brief-worker:20261112",
+    "env_command_mounts_preserved": true,
+    "running": true
+  }
+]

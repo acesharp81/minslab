@@ -66,8 +66,15 @@ async def _attachment_retention_loop() -> None:
 
 
 async def _prewarm_operational_views() -> None:
-    """Warm expensive read caches without blocking health checks or startup."""
+    """Warm at startup and after batches, including batches in other processes."""
     await asyncio.sleep(2)
+
+    def batch_version():
+        with SessionLocal() as db:
+            return db.scalar(select(func.max(PipelineRun.finished_at)).where(
+                PipelineRun.run_kind == "collect",
+                PipelineRun.status.in_(("success", "failed")),
+            ))
 
     def prewarm() -> None:
         with SessionLocal() as db:
@@ -75,7 +82,19 @@ async def _prewarm_operational_views() -> None:
         if settings.g2b_mode == "live":
             reports.prewarm_statistics(("30d", "month", "year", "all"))
 
-    await asyncio.to_thread(prewarm)
+    previous = object()
+    while True:
+        try:
+            version = await asyncio.to_thread(batch_version)
+            if version != previous:
+                await asyncio.to_thread(prewarm)
+                previous = version
+                logger.info("Operational views warmed after batch", extra={"batch_finished_at": str(version)})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Operational view warming failed; retrying next interval")
+        await asyncio.sleep(30)
 
 
 def format_number(value) -> str:
@@ -180,6 +199,7 @@ async def lifespan(app: FastAPI):
         reconcile_task.cancel()
     if statistics_prewarm_task and not statistics_prewarm_task.done():
         statistics_prewarm_task.cancel()
+        await asyncio.gather(statistics_prewarm_task, return_exceptions=True)
 
 
 app = FastAPI(

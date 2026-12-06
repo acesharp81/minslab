@@ -1,0 +1,41 @@
+{
+  "report_targets": 409,
+  "documents": 319,
+  "stages": 90,
+  "original_report_csv_attached": false,
+  "snapshot_export_rows": 429,
+  "target_export_hash_mismatch": 0,
+  "targets_found_in_snapshot": 409,
+  "gone": 70,
+  "new": 44,
+  "exit_reasons": {
+    "REGISTRATION_WAIT_RESTORED": 15,
+    "EXCLUDED_WITH_REVIEW": 5,
+    "EXECUTION_ERROR_EXCLUDED_BY_OLD_HOLD_FILTER": 50
+  },
+  "capture_status": {
+    "RECOVERED": 47,
+    "PARTIAL": 2,
+    "FAILED": 1
+  },
+  "recovered_documents": 38,
+  "stage_recovery": {
+    "FAILED": 5,
+    "RECOVERED": 83,
+    "PARTIAL": 2
+  },
+  "quote_failures": 88,
+  "quote_targets": 54,
+  "quote_causes": {
+    "UNRESOLVED_NONVERBATIM_OR_UNAVAILABLE_VERSION": 52,
+    "OTHER_SAVED_BODY": 36
+  },
+  "business_changes": {
+    "EXCLUDED": 14,
+    "APPROVED": 1
+  },
+  "annotations": 409,
+  "metric_added": 0,
+  "protected_sha256": "1e305d6206b77d24a5c4d249ffef51fa6be1fcff7b90d57e7993ba6d2b72cb71",
+  "applied": true
+}

@@ -1,0 +1,22 @@
+[
+  {
+    "service": "poc07-national-assembly-api",
+    "image": "poc07-narrative-api:20261112",
+    "previous_image": "poc07-expansion-api:20261111",
+    "previous_image_id": "sha256:a6913b6a0964e3af4c2095efc26f0262f545eedb1e7e3352b57481b817ac4a42",
+    "files": {
+      "services/structured_narrative.py": "e6e4b32cbf13cd41d8f7ad690e955af28cfe206ab16b880d27a63314805805f8",
+      "ingestion/report_finalization.py": "533ad8b15917d1d639e67281031d46b1844e1e7a0ed3e17270781ec2dd521c98"
+    }
+  },
+  {
+    "service": "poc07-national-assembly-meeting-brief-worker",
+    "image": "poc07-narrative-meeting-brief-worker:20261112",
+    "previous_image": "poc07-expansion-meeting-brief-worker:20261111",
+    "previous_image_id": "sha256:c9448a28c842610f66f34c596c89880214d30b40691e276e2666cccbef2203e0",
+    "files": {
+      "services/structured_narrative.py": "e6e4b32cbf13cd41d8f7ad690e955af28cfe206ab16b880d27a63314805805f8",
+      "ingestion/report_finalization.py": "533ad8b15917d1d639e67281031d46b1844e1e7a0ed3e17270781ec2dd521c98"
+    }
+  }
+]

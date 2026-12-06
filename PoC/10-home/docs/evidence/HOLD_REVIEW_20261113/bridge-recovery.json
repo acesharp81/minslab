@@ -1,0 +1,65 @@
+[
+  {
+    "document_id": "DOC_6c3098249f648ef254346001",
+    "stage_id": "STA_6cc4eb40992632ce4c37c549",
+    "id": "PUB_e16c52a82e67da1dd7049974",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_a39e9ea63ddb27cc6bda0111",
+    "stage_id": "STA_0d94b5ec3fd5217fc93bb239",
+    "id": "PUB_a9dcfd32e6bb85076dbd03ac",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_283db750c5da0451c432237a",
+    "stage_id": "STA_6b632456f22235d8e8d5ae3a",
+    "id": "PUB_081e826cb7743661148b2756",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_3ace3c52f996374ff3125305",
+    "stage_id": "STA_e6cb416ad02323b1966d5943",
+    "id": "PUB_2af07ac29356b9c49a38501c",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_6574ded8f57f6b5de8d44a97",
+    "stage_id": "STA_8ccabcfbb059fed5cbfaaa3a",
+    "id": "PUB_7f60831c99b4c314d1359c22",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_c31bd0ebaf39faa4c9470385",
+    "stage_id": "STA_b7f8e52fab75dec672a73b9d",
+    "id": "PUB_521cbb078b613a4408258c89",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_13e3509096a195f350c2f6ca",
+    "stage_id": "STA_be0f869e0f70aeb1ea93fda9",
+    "id": "PUB_866e948d9d9e5cbd324929a5",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_cddb735b90f2c7cad499e504",
+    "stage_id": "STA_e3501a27e54109e18772e776",
+    "id": "PUB_9ee753e69941896419af3a5f",
+    "revision_no": 1,
+    "outcome": "new"
+  },
+  {
+    "document_id": "DOC_8cbb02ee7d9032f425fc15ea",
+    "stage_id": "STA_8a49ae16bc1adb9d0bdb29a8",
+    "id": "PUB_0cfbab611f123fef77d8d79f",
+    "revision_no": 1,
+    "outcome": "new"
+  }
+]

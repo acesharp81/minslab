@@ -1,0 +1,85 @@
+{
+  "stage_applied": 5,
+  "obsolete_candidates_dismissed": 7,
+  "construction_units": 2622,
+  "approval_units": 463,
+  "policy_assignment_changes": 0,
+  "unresolved": "인천검단 AA19 원문 블록 상충",
+  "campaign": {
+    "id": "5846e51c-c7de-453d-b03b-93dfc80a4b0b",
+    "created": 1794247219.2687287,
+    "updated": 1794525422.5471814,
+    "status": "RUNNING",
+    "mode": "MANUAL",
+    "total": 335,
+    "documents": 195,
+    "stage_candidates": 140,
+    "reviewed": 155,
+    "yes": 0,
+    "no": 7,
+    "hold": 148,
+    "errors": 0,
+    "remaining": 180,
+    "percent": 46.3,
+    "active_run": "13b5a458-fcc6-48da-8d99-03e056dbbe5a",
+    "batches": 21,
+    "reason": "미처리 문서의 근거를 조사하고 업무 원장 반영을 확인합니다.",
+    "effects": {
+      "DOCUMENT": 3
+    },
+    "scope": "시작 시점의 미결 문서·단계 후보 및 실행 중 발견한 직접 공식 대조자료. 새 탐색자료는 한 단계까지 포함.",
+    "verified_at": 1794248152.2601895,
+    "followup_hold": 0,
+    "followup_errors": 0
+  },
+  "verified": [
+    {
+      "id": "STA_ce4b1d777ea66eb78a3e9035",
+      "status": "APPLIED"
+    },
+    {
+      "id": "STA_8a49ae16bc1adb9d0bdb29a8",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_8bcd038c80f2f14aa2a159f7",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_a82f1d4769a1786b73a5f229",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_982009114660d624738fc9ff",
+      "status": "APPLIED"
+    },
+    {
+      "id": "STA_2c5ccdf005a19e3bfb5cebc0",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_b78b973cb912c8ae422a2685",
+      "status": "APPLIED"
+    },
+    {
+      "id": "STA_275de6b73dba21627e0814e3",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_e6aa73ab91e96d431106849d",
+      "status": "APPLIED"
+    },
+    {
+      "id": "STA_fc48f1c599beff629e7488f2",
+      "status": "DISMISSED"
+    },
+    {
+      "id": "STA_abb8e9a740cc766432463077",
+      "status": "APPLIED"
+    },
+    {
+      "id": "STA_4b41fdd30856b39731216cbf",
+      "status": "DISMISSED"
+    }
+  ]
+}

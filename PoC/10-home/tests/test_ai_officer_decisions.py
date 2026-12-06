@@ -113,7 +113,10 @@ def test_concurrent_review_change_never_overwritten(env):
 def test_policy_link_requires_individual_policy_quote_and_is_saved(env):
  s,store,d,a,body,projects,v,run=setup(env);pid=projects[0]['id'];policy=dict(policy_id='POL_TEST',name='검증 주택공급 방안',monitor_kind='POLICY')
  q='서울 면목 행복주택은 검증 주택공급 방안의 추진 대상에 포함되었습니다.';body+=q;a=set_body(s,d['id'],body)
- v['policy_links']=[dict(project_key=pid,policy_id='POL_TEST',quote=q)]
+ from backend.db import ProgramMapping
+ with s.sessions.begin() as db:
+  db.add(ProgramMapping(id='test-program',name='검증 프로그램',seed_policy_id='POL_TEST',policy_id='POL_TEST',status='CONFIRMED',basis='공식 정책 원문',evidence_url='https://www.seoul.go.kr/p'))
+ v['policy_links']=[dict(project_key=pid,policy_id='POL_TEST',program_id='test-program',quote=q)]
  with patch.object(s,'mapping_policies',return_value=[policy]):
   updated,effects=apply(s,d,body,a,v,projects,[policy])
  assert any(e['kind']=='POLICY' for e in effects)

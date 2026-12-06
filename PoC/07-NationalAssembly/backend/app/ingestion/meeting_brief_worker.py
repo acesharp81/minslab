@@ -89,13 +89,14 @@ def prepare_brief_utterances(
     provider: str,
     model: str,
     summary_prompt_version: str,
+    include_segment_ends: bool = False,
 ) -> list[dict[str, Any]]:
     overrides = SpeakerRepository(connection).override_map([broadcast_id])
     presented = apply_speaker_overrides(
         [{**item, "broadcast_id": broadcast_id} for item in segments],
         overrides,
     )
-    utterances = group_transcript_segments(presented)
+    utterances = group_transcript_segments(presented, include_segment_ends=include_segment_ends)
     cached = SummaryRepository(connection).summary_map(
         [broadcast_id],
         provider=provider,

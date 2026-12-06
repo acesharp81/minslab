@@ -1,0 +1,61 @@
+{
+  "decision": {
+    "document_id": "DOC_734a618c7ff3c2ec53a62f89",
+    "source_id": "newsis_housing_watch",
+    "source_revision_no": 1,
+    "title": "인천도 국평 분양가 8억원 돌파…1년 새 1억6000만원 올라",
+    "evidence_url": "https://www.newsis.com/view/NISX20261105_0003855821",
+    "status": "EXCLUDED",
+    "policy_id": null,
+    "project_ids": [],
+    "project_names": [],
+    "new_project_names": [],
+    "actor": "261113 업무담당자 확인(김민) · 사용자 위임 AI 원문 확인·최종 집행",
+    "reason": "본문 전체 확인 및 외부 검토 D083 대조. 인천·전국 민간아파트 평균 분양가격과 월간 지역 합계 통계 기사이다. 기사에 등장하는 단지는 가격 상승 사례이며 해당 단지별 전체 호수·실제 공급 공고일을 증명하지 않는다. 지역 합계를 개별 사업에 배분하지 않고 개별 사업 실적·연결 심사 대상에서 제외한다. 원문은 시장통계 참고자료로 보존한다. 이전 SCHEMA 오류는 사업 판단이 아니므로 이번 담당자 판단으로 종결.",
+    "source_checked": true,
+    "reviewed_at": "2026-11-12T23:26:21.931329+00:00",
+    "effect": "판단 사유 기록. 실적 변경 없음.",
+    "id": "PUB_b5444c8bc1b8b0e25f08b63e",
+    "revision_no": 8
+  },
+  "verification": {
+    "reason": "본문 전체 확인 및 외부 검토 D083 대조. 인천·전국 민간아파트 평균 분양가격과 월간 지역 합계 통계 기사이다. 기사에 등장하는 단지는 가격 상승 사례이며 해당 단지별 전체 호수·실제 공급 공고일을 증명하지 않는다. 지역 합계를 개별 사업에 배분하지 않고 개별 사업 실적·연결 심사 대상에서 제외한다. 원문은 시장통계 참고자료로 보존한다. 이전 SCHEMA 오류는 사업 판단이 아니므로 이번 담당자 판단으로 종결.",
+    "business_status": "EXCLUDED",
+    "review_revision_no": 8,
+    "source_revision_no": 1,
+    "verified_at": 1794525982.011002,
+    "run_id": null,
+    "verdict": "NO",
+    "effects": [],
+    "missing_evidence": [],
+    "deferred_actions": [],
+    "origin": "EXISTING_BUSINESS_DECISION"
+  },
+  "campaign": {
+    "id": "5846e51c-c7de-453d-b03b-93dfc80a4b0b",
+    "created": 1794247219.2687287,
+    "updated": 1794525982.0186536,
+    "status": "RUNNING",
+    "mode": "MANUAL",
+    "total": 338,
+    "documents": 198,
+    "stage_candidates": 140,
+    "reviewed": 175,
+    "yes": 0,
+    "no": 9,
+    "hold": 166,
+    "errors": 0,
+    "remaining": 163,
+    "percent": 51.8,
+    "active_run": "88e45494-52d3-4f0f-bb4e-4d8d7ec39718",
+    "batches": 22,
+    "reason": "미처리 문서의 근거를 조사하고 업무 원장 반영을 확인합니다.",
+    "effects": {
+      "DOCUMENT": 3
+    },
+    "scope": "시작 시점의 미결 문서·단계 후보 및 실행 중 발견한 직접 공식 대조자료. 새 탐색자료는 한 단계까지 포함.",
+    "verified_at": 1794248152.2601895,
+    "followup_hold": 0,
+    "followup_errors": 0
+  }
+}

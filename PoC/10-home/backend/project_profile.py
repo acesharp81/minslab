@@ -252,7 +252,10 @@ def save(service,pid,revision_no,mapping_revision_no,changes,actor,reason,mappin
         cap=effective.get('planned_units')
         if cap is not None and any(v.get('units') is not None and v['units']>cap for v in value['progress'].values()):raise ValueError('기존 진행량보다 총 목표량을 줄일 수 없습니다')
         parent=db.get(ProgramMapping,link.program_id) if link.program_id else None
-        if not parent or parent.policy_id!=POLICY or parent.status in ('RELEASED','REJECTED'):raise ValueError('9.7 정책 소속 사업만 편집할 수 있습니다')
+        in_policy=bool(parent and parent.policy_id==POLICY and parent.status not in ('RELEASED','REJECTED'))
+        # Identity/plan metadata is valid even while policy membership is unresolved.
+        if not in_policy and (mapping or schedules or approvals or progress or any(k in changes for k in ('progress_pct','progress_date'))):
+            raise ValueError('9.7 정책 소속 사업만 단계·실적·연결을 편집할 수 있습니다')
         mapping_before=None
         if mapping:
             target=db.get(ProgramMapping,mapping.get('program_id'))

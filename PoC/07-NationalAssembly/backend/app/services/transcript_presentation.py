@@ -139,6 +139,7 @@ def utterance_evidence_aliases(utterance_id: Any) -> set[str]:
 
 def group_transcript_segments(
     segments: Iterable[dict[str, Any]],
+    *, include_segment_ends: bool = False,
 ) -> list[dict[str, Any]]:
     """Build a presentation read model while preserving every source segment id."""
     ordered = sorted(
@@ -149,6 +150,15 @@ def group_transcript_segments(
         ),
     )
     groups: list[dict[str, Any]] = []
+    parts: list[str] = []
+
+    def finish_turn() -> None:
+        if parts:
+            group = groups[-1]
+            group["text"] = " ".join(parts)
+            group["summary"] = summarize_utterance(group["text"])
+            group["content_hash"] = utterance_content_hash(group["text"])
+
     for item in ordered:
         text = str(item.get("text") or "").strip()
         source_label = item.get("source_speaker_label")
@@ -175,15 +185,15 @@ def group_transcript_segments(
             and within_turn_gap
         )
         if not same_turn:
+            finish_turn()
+            parts = [text]
             groups.append({
                 "utterance_id": str(item.get("segment_id")),
                 "broadcast_id": item.get("broadcast_id"),
                 "speaker_label": item.get("speaker_label"),
                 "source_speaker_label": source_label,
                 "speaker_overridden": bool(item.get("speaker_overridden")),
-                "text": text,
-                "summary": summarize_utterance(text),
-                "content_hash": utterance_content_hash(text),
+                **({"segment_ends": [len(text)]} if include_segment_ends else {}),
                 "summary_kind": "EXTRACTIVE_FALLBACK",
                 "start_at": item.get("received_at"),
                 "end_at": item.get("received_at"),
@@ -198,9 +208,10 @@ def group_transcript_segments(
                 if item.get("official_reconciliation") else [],
             })
             continue
-        previous["text"] = _joined_text([previous["text"], text])
-        previous["summary"] = summarize_utterance(previous["text"])
-        previous["content_hash"] = utterance_content_hash(previous["text"])
+        parts.append(text)
+        if include_segment_ends:
+            ends = previous["segment_ends"]
+            ends.append(ends[-1] + 1 + len(text))
         previous["end_at"] = item.get("received_at")
         previous["last_cursor"] = item.get("cursor")
         previous["segment_count"] += 1
@@ -211,4 +222,5 @@ def group_transcript_segments(
             previous["insight_hints"].append(item["insight_hint"])
         if item.get("official_reconciliation"):
             previous["official_reconciliations"].append(item["official_reconciliation"])
+    finish_turn()
     return groups

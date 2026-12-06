@@ -1934,8 +1934,10 @@ function meetingEvidenceButton(item, entityType, entityId, label, title) {
 }
 
 function meetingTopicEvidenceToggle(item, topic, entityType, rows) {
-  const count = topic.evidence_ids?.length || 0;
+  const summaryCount = topic.speaker_points?.length || 0;
+  const count = summaryCount || new Set([...(topic.evidence_ids || []), ...(topic.official_evidence_ids || [])]).size;
   const button = magazineElement("button", "meeting-inline-evidence-toggle", "");
+  button.title = summaryCount ? `연결된 발언 요약 ${summaryCount}개 펼치기` : "연결된 근거 원문 보기";
   button.append(
     magazineElement("span", "meeting-inline-evidence-label", "근거 발언"),
     magazineElement("span", "meeting-inline-evidence-count", `${count}개`),
@@ -2231,7 +2233,67 @@ function renderMeetingSupplementarySections(sections, hint = "") {
   return root;
 }
 
-function renderMeetingBrief(item, record, options = {}) {
+function meetingEvidenceMetric(brief, view) {
+  const spans = new Set();
+  const linkedTurns = new Set();
+  const officialTurns = new Set();
+  for (const topic of brief.topics || []) {
+    for (const id of topic.evidence_ids || []) linkedTurns.add(id);
+    for (const id of topic.official_evidence_ids || []) officialTurns.add(id);
+    for (const point of topic.speaker_points || []) {
+      const s = point.evidence_span;
+      if (s?.evidence_id && Number.isInteger(s.start) && Number.isInteger(s.end) && s.end > s.start) {
+        spans.add(JSON.stringify([s.evidence_id, s.start, s.end]));
+      }
+      for (const id of point.evidence_ids || []) linkedTurns.add(id);
+      for (const id of point.official_evidence_ids || []) officialTurns.add(id);
+    }
+  }
+  if (brief.topic_structure || spans.size) {
+    return ["인용 구간", spans.size, "세부 쟁점에 연결된 실시간 원문의 고유 인용 구간입니다. 같은 위치는 한 번만 셉니다."];
+  }
+  if (view === "official" && officialTurns.size) {
+    return ["공식 근거 발언", officialTurns.size, "주제와 발언 요약에 연결된 서로 다른 공식 발언 수입니다."];
+  }
+  return ["근거 발언 묶음", linkedTurns.size, "주제와 발언 요약에 연결된 서로 다른 실시간 발언 묶음 수입니다."];
+}
+
+function meetingSourceSupplement(item, structure) {
+  const section = magazineElement("details", "meeting-topic-group", "");
+  const summary = magazineElement("summary", "meeting-topic-group-head", "");
+  summary.append(magazineElement("strong", "", "요약에 포함되지 않은 자막 원문"),
+    magazineElement("small", "", structure.unrepresented_turn_count + "묶음"));
+  const body = magazineElement("div", "meeting-official-utterance-list", "");
+  let loaded = false;
+  let busy = false;
+  section.addEventListener("toggle", async () => {
+    if (!section.open || loaded || busy) return;
+    busy = true;
+    body.textContent = "자막 원문을 불러오는 중입니다.";
+    try {
+      const params = new URLSearchParams({structure_id: structure.revision_id});
+      const res = await fetch(`api/live/broadcasts/${encodeURIComponent(item.broadcast_id)}/brief/source-supplement?${params}`);
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.detail || "자막을 불러오지 못했습니다.");
+      const rows = payload.items.map((turn) => {
+        const row = magazineElement("article", "meeting-evidence-utterance", "");
+        row.append(magazineElement("strong", "", meetingTranscriptTime(turn.start_at) + " · " + turn.speaker_label),
+          magazineElement("p", "", turn.text));
+        return row;
+      });
+      body.replaceChildren(...rows);
+      loaded = true;
+    } catch (err) {
+      body.textContent = err.message + " 접었다 펼치면 다시 시도합니다.";
+    } finally {
+      busy = false;
+    }
+  });
+  section.append(summary, body);
+  return section;
+}
+
+function renderMeetingBrief(item, record, options = {}, previousPanel = null) {
   const stage = document.querySelector("#liveExpandedStage");
   const provisionalBrief = record?.provisional_brief || record?.brief || {};
   const officialBrief = record?.official_brief || null;
@@ -2377,12 +2439,13 @@ function renderMeetingBrief(item, record, options = {}) {
     ));
   }
   const metrics = magazineElement("dl", "meeting-brief-metrics", "");
-  for (const [label, value] of [
-    ["대상 주제", topicGroups.length],
+  for (const [label, value, description] of [
+    ["대주제 / 세부 쟁점", topicGroups.length + " / " + detailedTopics.length, "상위 주제 수와 그 안의 세부 쟁점 수입니다."],
     ["도출 과제", openTasks.length],
-    ["근거 발언", brief.utterance_count || item.utterance_count || 0],
+    meetingEvidenceMetric(brief, briefView),
   ]) {
     const metric = document.createElement("div");
+    if (description) metric.title = description;
     metric.append(magazineElement("dt", "", label), magazineElement("dd", "", String(value)));
     metrics.append(metric);
   }
@@ -2472,11 +2535,13 @@ function renderMeetingBrief(item, record, options = {}) {
   topicTaskOverview.prepend(overviewHead);
   topicTaskOverview.append(topicTaskOverviewList);
   const linkedTaskIds = new Set();
+  let firstGroupEvidence = null;
   for (const group of topicGroups) {
     const overviewRow = magazineElement("article", "meeting-topic-task-row", "");
-    const topicButton = meetingEvidenceButton(
-      item, "topic_group", group.id, "", group.title,
-    );
+    const type = storedTopicGroups.length ? "topic_group" : "topic";
+    const id = storedTopicGroups.length ? group.id : group.topic_ids[0];
+    firstGroupEvidence ??= {type, id, title: group.title};
+    const topicButton = meetingEvidenceButton(item, type, id, "", group.title);
     topicButton.classList.add("meeting-topic-summary-button");
     topicButton.dataset.focusElementId = "meeting-topic-group-" + group.id;
     topicButton.append(
@@ -2610,6 +2675,7 @@ function renderMeetingBrief(item, record, options = {}) {
       for (const topicId of group.topic_ids) {
         const topic = summaryById.get(topicId);
         if (!topic) continue;
+        firstGroupEvidence ??= {type: topic.evidence_type || "summary_topic", id: topic.id, title: topic.title};
         const card = magazineElement("article", "meeting-result-topic meeting-summary-topic", "");
         card.id = "meeting-summary-topic-" + topic.id;
         card.dataset.sourceTopicId = topic.source_structured_topic_id || topic.id;
@@ -2661,7 +2727,11 @@ function renderMeetingBrief(item, record, options = {}) {
       "AI 주요 논의 요약 생성 대기 중입니다. 세부 쟁점과 근거 원문은 아래에서 확인할 수 있습니다."));
     structureContainer = magazineElement("details", "meeting-structure-appendix", "");
     structureContainer.append(magazineElement("summary", "", "세부 쟁점·과제 연결 및 근거 원문"));
-    topics.append(summarySection, structureContainer);
+    topics.append(summarySection);
+    if (item.institution === "LEGISLATURE" && structure?.unrepresented_turn_count > 0) {
+      topics.append(meetingSourceSupplement(item, structure));
+    }
+    topics.append(structureContainer);
   }
   if (!brief.topics?.length) {
     topics.append(magazineElement("p", "meeting-result-empty", "근거가 확인된 주요 주제가 없습니다."));
@@ -2856,23 +2926,28 @@ function renderMeetingBrief(item, record, options = {}) {
   const focusSummary = record._focus_topic_id && (brief.report_summary?.topics || []).find((topic) =>
     topic.source_structured_topic_id === record._focus_topic_id || topic.id === record._focus_topic_id);
   let focused = false;
-  if (options.evidence) {
+  if (options.evidence && !previousPanel) {
     openMeetingBriefEvidence(item, options.evidence.type, options.evidence.id, options.evidence.title);
   } else if (focusSummary || focusTopic) {
     const card = document.getElementById(focusSummary
       ? "meeting-summary-topic-" + focusSummary.id : "meeting-topic-detail-" + focusTopic.id);
     focused = focusMeetingReportTopic(card);
     const topic = focusSummary || focusTopic;
-    openMeetingBriefEvidence(item, focusSummary ? "summary_topic" : "topic", topic.id, topic.title);
+    openMeetingBriefEvidence(item, focusSummary ? topic.evidence_type || "summary_topic" : "topic", topic.id, topic.title);
   } else if (record._focus_topic_id) {
     const note = magazineElement("p", "meeting-topic-navigation-note", "검색한 항목의 위치가 변경되었습니다. 자료 검색에서 최신 항목을 다시 선택해 주세요.");
     note.setAttribute("role", "status");
     root.prepend(note);
   } else {
-    // 첫 근거 선택은 유지하되 사용자가 펼치기 전까지 대화 요약은 접어 둔다.
-    const firstCardId = root.querySelector(".meeting-summary-topic")?.id;
-    const firstTopic = brief.report_summary?.topics?.find((topic) => firstCardId === "meeting-summary-topic-" + topic.id);
-    if (firstTopic) openMeetingBriefEvidence(item, firstTopic.evidence_type || "summary_topic", firstTopic.id, firstTopic.title);
+    let selection = firstGroupEvidence;
+    if (previousPanel?.view === briefView && previousPanel.selection !== undefined) {
+      const saved = previousPanel.selection;
+      if (!saved || root.querySelector(`[data-evidence-type="${CSS.escape(saved.type)}"][data-evidence-id="${CSS.escape(saved.id)}"]`)
+        || (saved.type === "summary_topic" && document.getElementById("meeting-summary-topic-" + saved.id))) {
+        selection = saved;
+      }
+    }
+    if (selection) openMeetingBriefEvidence(item, selection.type, selection.id, selection.title);
   }
   return focused;
 }
@@ -2978,6 +3053,7 @@ async function openMeetingBriefEvidence(item, entityType, entityId, title) {
   if (!panel) return;
   const requestToken = Symbol("meeting-evidence");
   panel.evidenceRequestToken = requestToken;
+  panel.selection = {type: entityType, id: entityId, title};
   const isCurrentRequest = () => panel.isConnected && panel.evidenceRequestToken === requestToken;
   setMeetingEvidenceSelection(entityType, entityId);
   panel.replaceChildren(
@@ -2988,6 +3064,9 @@ async function openMeetingBriefEvidence(item, entityType, entityId, title) {
     const params = new URLSearchParams({ entity_type: entityType, entity_id: entityId });
     const view = panel.closest(".meeting-brief-view")?.dataset.briefView;
     if (view) params.set("view", view);
+    if (view === "structured" && ["topic_group", "summary_topic", "summary_speaker"].includes(entityType)) {
+      params.set("cited_spans", "true");
+    }
     const response = await fetch(
       "api/live/broadcasts/" + encodeURIComponent(item.broadcast_id) + "/brief/evidence?" + params,
       { cache: "no-store" },
@@ -3001,6 +3080,7 @@ async function openMeetingBriefEvidence(item, entityType, entityId, title) {
     close.type = "button";
     close.addEventListener("click", () => {
       panel.evidenceRequestToken = null;
+      panel.selection = null;
       setMeetingEvidenceSelection("", "");
       renderEvidencePlaceholder(panel);
     });
@@ -3025,6 +3105,7 @@ async function openMeetingBriefEvidence(item, entityType, entityId, title) {
         "small", "",
         payload.official_items?.length ? `${payload.count}개 실시간 발언 · 공식 근거 ${payload.official_items.length}건 · 비공식 대비 수정 문구 ${changedCount}곳` : officialPresentation
           ? `${payload.count}개 공식 발언 · LIVE 대비 수정 문구 ${changedCount}곳`
+          : payload.source === "LIVE_CITED_SPAN" ? `요약에서 인용한 원문 ${payload.count}구간`
           : entityType === "task"
             ? payload.count + "개 발언 묶음 · " + ((payload.direct_task_spans || []).length ? "과제 직접 언급 구간 표시" : "과제 직접 언급 구간 확인 필요")
             : payload.count + "개 발언 묶음 · 핵심 문구 최대 3개를 표시합니다",
@@ -3073,6 +3154,7 @@ async function openMeetingBriefEvidence(item, entityType, entityId, title) {
         ? utterance.publication_stage === "FINAL"
           ? "공식 최종본"
           : "임시회의록"
+        : utterance.source === "LIVE_CITED_SPAN" ? "자막 원문 인용"
         : (utterance.segment_count || 1) + "개 자막 연결";
       speaker.append(
         magazineElement("strong", "", view === "official" && !official && !utterance.speaker_official
@@ -3365,11 +3447,12 @@ function requestMeetingBrief(item, options = {}) {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 20000);
   const request = fetch(
-    `api/live/broadcasts/${encodeURIComponent(key)}/brief`,
+    `api/live/broadcasts/${encodeURIComponent(key)}/brief?screen=true`,
     { cache: "no-store", signal: controller.signal },
   ).then(async (response) => {
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || `HTTP ${response.status}`);
+    for (const key of payload.brief_aliases || []) payload[key] = payload.brief;
     rememberMeetingBrief(item, payload);
     return payload;
   }).finally(() => {
@@ -3398,20 +3481,6 @@ function renderMeetingBriefLoadError(retry, preserveReport = false) {
   notice.append(button);
   if (preserveReport) stage.prepend(notice);
   else stage.replaceChildren(notice);
-}
-
-function prefetchMeetingBriefs(items) {
-  const preferredId = String(latestMeetingReportState.preferredId || "");
-  const candidates = (items || [])
-    .filter((item) => meetingBriefIsReady(item.meeting_brief))
-    .sort((left, right) => (
-      Number(String(right.broadcast_id) === preferredId)
-      - Number(String(left.broadcast_id) === preferredId)
-    ));
-  for (const item of candidates.slice(0, 2)) {
-    if (item.meeting_brief?.brief_content_loaded || cachedMeetingBrief(item)) continue;
-    requestMeetingBrief(item).catch(() => {});
-  }
 }
 
 function meetingBriefRenderSignature(record) {
@@ -3450,8 +3519,13 @@ function expandMeetingBrief(item, row, options = {}) {
   let focusedTargetApplied = false;
   const renderRecord = (record) => {
     document.querySelector(".meeting-brief-load-error")?.remove();
-    const signature = meetingBriefRenderSignature(record);
-    if (signature === renderedSignature) return;
+    if (record === renderedRecord) return;
+    if (renderedRecord) {
+      renderedSignature ??= meetingBriefRenderSignature(renderedRecord);
+      const nextSignature = meetingBriefRenderSignature(record);
+      if (nextSignature === renderedSignature) return;
+      renderedSignature = nextSignature;
+    }
     const scrollY = window.scrollY;
     const focusPending = Boolean(options.focusTopicId && !focusedTargetApplied);
     const displayRecord = {...record,
@@ -3459,10 +3533,11 @@ function expandMeetingBrief(item, row, options = {}) {
         ? record.structured_brief ? "structured" : "provisional" : record._brief_view),
       _focus_topic_id: focusPending ? options.focusTopicId : null,
     };
-    if (renderMeetingBrief(item, displayRecord, options)) focusedTargetApplied = true;
+    const panel = renderedRecord && document.querySelector("#meetingBriefEvidence");
+    const previousPanel = panel && {view: panel.closest(".meeting-brief-view")?.dataset.briefView, selection: panel.selection};
+    if (renderMeetingBrief(item, displayRecord, options, previousPanel)) focusedTargetApplied = true;
     if (renderedRecord && !focusPending) window.scrollTo({top: scrollY, behavior: "instant"});
     renderedRecord = record;
-    renderedSignature = signature;
   };
   const cached = cachedMeetingBrief(item);
   const visibleRecord = cached || item.meeting_brief;
@@ -4609,6 +4684,14 @@ function meetingBriefResultCounts(item) {
   };
 }
 
+function meetingResultDescription(item) {
+  const counts = meetingBriefResultCounts(item);
+  if (item.meeting_brief?.brief_content_loaded === false) {
+    return `저장된 발언 ${counts.utterances.toLocaleString("ko-KR")}묶음 · 회의 보고서에서 주제와 과제 확인`;
+  }
+  return `발언 묶음 ${counts.utterances.toLocaleString("ko-KR")}개 · 세부 쟁점 ${counts.topics}건 · 도출 과제 ${counts.tasks}건`;
+}
+
 const LIVE_CONTINUITY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function broadcastWasActiveWithin24Hours(item, referenceNow = Date.now()) {
@@ -4635,7 +4718,6 @@ function showLiveReportHandoff(item, openReport) {
   const expanded = document.querySelector("#liveOperationsExpanded");
   const stage = document.querySelector("#liveOperationsExpandedStage");
   if (!expanded || !stage || expanded.hidden) return;
-  const counts = meetingBriefResultCounts(item);
   let banner = expanded.querySelector(":scope > .live-report-handoff");
   if (!banner) {
     banner = magazineElement("section", "live-report-handoff", "");
@@ -4649,7 +4731,7 @@ function showLiveReportHandoff(item, openReport) {
     magazineElement("strong", "", "실시간 초안이 회의 보고서로 통합되었습니다."),
     magazineElement(
       "p", "",
-      `아래 실시간 초안은 그대로 확인할 수 있습니다. 전체 발언 묶음 ${counts.utterances.toLocaleString("ko-KR")}개를 분석해 상위 핵심 주제 ${counts.topics}건과 도출 과제 ${counts.tasks}건으로 정리했습니다.`,
+      meetingResultDescription(item),
     ),
   );
   const button = magazineElement("button", "", "회의 보고서 보기 →");
@@ -4902,7 +4984,6 @@ function renderBroadcastRows(statusPayload, historyPayload, executivePayload = {
       onClick: openReport,
     });
     if (showInLiveContinuity) {
-      const counts = meetingBriefResultCounts(ended);
       addMeetingRailCard(liveContainer, {
         state: "handoff", status: "완료 · 보고서 이동", institution: ended.institution_label,
         tags: [
@@ -4913,7 +4994,7 @@ function renderBroadcastRows(statusPayload, historyPayload, executivePayload = {
         ],
         title: ended.title || ended.committee_name,
         date: endedLabel,
-        place: `발언 묶음 ${counts.utterances.toLocaleString("ko-KR")}개 분석 → 상위 핵심 주제 ${counts.topics}건 · 도출 과제 ${counts.tasks}건`,
+        place: meetingResultDescription(ended),
         id: ended.broadcast_id,
         onClick: openReportWorkspace,
       });
@@ -5254,14 +5335,14 @@ function loadLiveStatus() {
     .catch(() => fallback);
   const historyParams = new URLSearchParams({
     limit: String(MEETING_HISTORY_INITIAL_LIMIT), offset: "0",
-    include_latest_content: String(!meetingRailHistoryState.initialized),
+    include_latest_content: "false",
   });
   const request = Promise.all([
     getJson("api/live/status", null),
     getJson("api/schedule/today", { items: [] }),
     getJson("api/live/broadcasts?" + historyParams, { items: [] }),
     getJson("api/executive/briefings?limit=5", { items: [] }),
-    getJson("api/live/transcript/snapshot", { broadcasts: [] }),
+    getJson("api/live/transcript/snapshot?broadcasts_only=true", { broadcasts: [] }),
     getJson("api/live/broadcasts?collection=expansion_test&limit=20", { items: [] }),
   ]).then(([payload, schedule, history, executive, activeTranscript, testHistory]) => {
       expansionReportState = {items: testHistory.items || []};
@@ -5303,7 +5384,6 @@ function loadLiveStatus() {
       }
       meetingRailHistoryState.statusPayload = payload;
       meetingRailHistoryState.executivePayload = executive;
-      prefetchMeetingBriefs(meetingRailHistoryState.items);
       const meetingRail = document.querySelector("#reportBroadcastRows");
       const preservedAnchor = captureMeetingRailAnchor(meetingRail);
       const preserveReportScroll = !latestMeetingReportState.pending;

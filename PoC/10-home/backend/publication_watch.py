@@ -21,6 +21,9 @@ def scope_exclusion(title):
     if re.search(r'(?:채용|구인)\s*(?:공고|모집)|희망돌보미.*채용',title):return 'STAFF_RECRUITMENT'
     housing_project=re.search(r'주택\s*(?:건설|공급|분양)|아파트|공동주택|재개발|재건축|택지',title)
     if housing_project:return None
+    if re.search(r'(?:창업허브|관광기업지원센터).*입주기업',title):return 'NON_HOUSING_BUSINESS_TENANT'
+    if re.search(r'(?:행정복지센터|공공청사|보행교|항만|부두).*(?:착공|신축|시설\s*개선)',title):return 'NON_HOUSING_INFRASTRUCTURE'
+    if re.search(r'대마.*(?:재배|검거|송치)',title):return 'NON_HOUSING_CRIME'
     if re.search(r'발전소.*(?:철골|입주|안전다짐|행사)',title):return 'NON_HOUSING_POWER_FACILITY'
     if re.search(r'가스公|가스공사',title) and re.search(r'교육여건|교육환경',title):return 'NON_HOUSING_EDUCATION_SUPPORT'
     return None

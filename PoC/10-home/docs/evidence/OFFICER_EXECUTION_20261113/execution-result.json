@@ -1,0 +1,190 @@
+[
+  {
+    "project_id": "PRO_fe4aa9d7d9211312f996dec5",
+    "name": "인천계양 A17",
+    "stage": "APPROVAL",
+    "date": "2022-01-06",
+    "units": 463,
+    "reason": "국토교통부고시 제2021-1555호 공식 HWP 원문 확인. 인천계양 A17BL 사업계획 최초 승인 2022-01-06, 사업규모 아파트 8개동 463세대. 사업 전체 규모이며 총이라는 단어 부재는 물량 미확보가 아님. 2026-06-30 변경승인은 연면적 변경·사업규모 좌동으로 최초 승인일/호수에 가산하지 않음. 정책 귀속은 별도 유지.",
+    "source_document": "DOC_8cbb02ee7d9032f425fc15ea",
+    "automatic_review_reasons": [
+      "전체 누적 물량 인용 확인 필요",
+      "공급호수 단위의 인용 확인 필요",
+      "계획·행사와 실제 단계 달성의 구분 필요",
+      "정책 귀속 미확정 · 담당자 확인 필요",
+      "같은 사업·단계의 다른 일자/물량 후보 존재 · 원천 사건 대조 필요"
+    ],
+    "result": {
+      "id": "STA_ce4b1d777ea66eb78a3e9035",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_fe4aa9d7d9211312f996dec5",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_8a49ae16bc1adb9d0bdb29a8",
+    "result": {
+      "id": "STA_8a49ae16bc1adb9d0bdb29a8",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_fe4aa9d7d9211312f996dec5",
+      "already_reflected": true
+    }
+  },
+  {
+    "superseded_candidate": "STA_8bcd038c80f2f14aa2a159f7",
+    "result": {
+      "id": "STA_8bcd038c80f2f14aa2a159f7",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_fe4aa9d7d9211312f996dec5",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_a82f1d4769a1786b73a5f229",
+    "result": {
+      "id": "STA_a82f1d4769a1786b73a5f229",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_fe4aa9d7d9211312f996dec5",
+      "already_reflected": false
+    }
+  },
+  {
+    "project_id": "PRO_b2a3fc2ab9bda6c7ffaa3b0e",
+    "name": "인천송림4 1",
+    "stage": "CONSTRUCTION",
+    "date": "2024-07-10",
+    "units": 1198,
+    "reason": "LH 공식 2026년 7월 공사추진현황 DOCX의 건축공사 행·블록·공사규모(호)·착공일 열을 교차 확인. 인천송림 1 1198호, 착공일 2024-07-10, 당시 공정률 27.6%. 전기/통신·소방 별도 공사는 제외. 두 자리 연도는 문서 기준연도와 대조하여 2024-07-10로 정규화. 7월 1일을 임의 도달 확인일로 사용하지 않음. 원천 start_plan_date는 계획값이므로 실제 착공일과 구분. 정책 귀속과 목표량은 변경하지 않음.",
+    "source_document": "DOC_8716c422731b84fd297b681e",
+    "automatic_review_reasons": [
+      "인용 안의 동일 사업·일자·물량 결합 확인 필요",
+      "전체 누적 물량 인용 확인 필요",
+      "일 단위 실제 날짜 인용 확인 필요",
+      "공급호수 단위의 인용 확인 필요",
+      "계획·행사와 실제 단계 달성의 구분 필요"
+    ],
+    "result": {
+      "id": "STA_982009114660d624738fc9ff",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_b2a3fc2ab9bda6c7ffaa3b0e",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_2c5ccdf005a19e3bfb5cebc0",
+    "result": {
+      "id": "STA_2c5ccdf005a19e3bfb5cebc0",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_b2a3fc2ab9bda6c7ffaa3b0e",
+      "already_reflected": true
+    }
+  },
+  {
+    "project_id": "PRO_1f7b4e6e8526c78ef164dd70",
+    "name": "인천가정2 B2",
+    "stage": "CONSTRUCTION",
+    "date": "2025-06-30",
+    "units": 308,
+    "reason": "LH 공식 2026년 7월 공사추진현황 DOCX의 건축공사 행·블록·공사규모(호)·착공일 열을 교차 확인. 인천가정 B2 308호, 착공일 2025-06-30, 당시 공정률 16.82%. 전기/통신·소방 별도 공사는 제외. 두 자리 연도는 문서 기준연도와 대조하여 2025-06-30로 정규화. 7월 1일을 임의 도달 확인일로 사용하지 않음. 원천 start_plan_date는 계획값이므로 실제 착공일과 구분. 정책 귀속과 목표량은 변경하지 않음.",
+    "source_document": "DOC_8716c422731b84fd297b681e",
+    "automatic_review_reasons": [
+      "전체 누적 물량 인용 확인 필요",
+      "일 단위 실제 날짜 인용 확인 필요",
+      "공급호수 단위의 인용 확인 필요",
+      "계획·행사와 실제 단계 달성의 구분 필요",
+      "정책 귀속 미확정 · 담당자 확인 필요",
+      "같은 사업·단계의 다른 일자/물량 후보 존재 · 원천 사건 대조 필요"
+    ],
+    "result": {
+      "id": "STA_b78b973cb912c8ae422a2685",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_1f7b4e6e8526c78ef164dd70",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_275de6b73dba21627e0814e3",
+    "result": {
+      "id": "STA_275de6b73dba21627e0814e3",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_1f7b4e6e8526c78ef164dd70",
+      "already_reflected": false
+    }
+  },
+  {
+    "project_id": "PRO_9e0ff74c948175dffb824830",
+    "name": "인천영종 A24",
+    "stage": "CONSTRUCTION",
+    "date": "2025-06-30",
+    "units": 641,
+    "reason": "LH 공식 2026년 7월 공사추진현황 DOCX의 건축공사 행·블록·공사규모(호)·착공일 열을 교차 확인. 인천영종 A24 641호, 착공일 2025-06-30, 당시 공정률 8.7%. 전기/통신·소방 별도 공사는 제외. 두 자리 연도는 문서 기준연도와 대조하여 2025-06-30로 정규화. 7월 1일을 임의 도달 확인일로 사용하지 않음. 원천 start_plan_date는 계획값이므로 실제 착공일과 구분. 정책 귀속과 목표량은 변경하지 않음.",
+    "source_document": "DOC_8716c422731b84fd297b681e",
+    "automatic_review_reasons": [
+      "전체 누적 물량 인용 확인 필요",
+      "일 단위 실제 날짜 인용 확인 필요",
+      "공급호수 단위의 인용 확인 필요",
+      "계획·행사와 실제 단계 달성의 구분 필요",
+      "정책 귀속 미확정 · 담당자 확인 필요",
+      "같은 사업·단계의 다른 일자/물량 후보 존재 · 원천 사건 대조 필요"
+    ],
+    "result": {
+      "id": "STA_e6aa73ab91e96d431106849d",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_9e0ff74c948175dffb824830",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_fc48f1c599beff629e7488f2",
+    "result": {
+      "id": "STA_fc48f1c599beff629e7488f2",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_9e0ff74c948175dffb824830",
+      "already_reflected": false
+    }
+  },
+  {
+    "project_id": "PRO_63647d3c6344c256c7c98313",
+    "name": "인천계양 A9",
+    "stage": "CONSTRUCTION",
+    "date": "2025-09-30",
+    "units": 475,
+    "reason": "LH 공식 2026년 7월 공사추진현황 DOCX의 건축공사 행·블록·공사규모(호)·착공일 열을 교차 확인. 인천계양 A9 475호, 착공일 2025-09-30, 당시 공정률 4.62%. 전기/통신·소방 별도 공사는 제외. 두 자리 연도는 문서 기준연도와 대조하여 2025-09-30로 정규화. 7월 1일을 임의 도달 확인일로 사용하지 않음. 원천 start_plan_date는 계획값이므로 실제 착공일과 구분. 정책 귀속과 목표량은 변경하지 않음.",
+    "source_document": "DOC_8716c422731b84fd297b681e",
+    "automatic_review_reasons": [
+      "전체 누적 물량 인용 확인 필요",
+      "일 단위 실제 날짜 인용 확인 필요",
+      "공급호수 단위의 인용 확인 필요",
+      "계획·행사와 실제 단계 달성의 구분 필요",
+      "정책 귀속 미확정 · 담당자 확인 필요",
+      "같은 사업·단계의 다른 일자/물량 후보 존재 · 원천 사건 대조 필요"
+    ],
+    "result": {
+      "id": "STA_abb8e9a740cc766432463077",
+      "status": "APPLIED",
+      "revision_no": 2,
+      "project_id": "PRO_63647d3c6344c256c7c98313",
+      "already_reflected": false
+    }
+  },
+  {
+    "superseded_candidate": "STA_4b41fdd30856b39731216cbf",
+    "result": {
+      "id": "STA_4b41fdd30856b39731216cbf",
+      "status": "DISMISSED",
+      "revision_no": 2,
+      "project_id": "PRO_63647d3c6344c256c7c98313",
+      "already_reflected": false
+    }
+  }
+]

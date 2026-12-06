@@ -1497,8 +1497,19 @@ def _validate_live_committee(committee: str | None) -> str | None:
 @app.get("/api/live/transcript/snapshot", tags=["live"])
 def live_transcript_snapshot_response(
     committee: str | None = None, broadcast_id: UUID | None = None,
+    broadcasts_only: bool = False,
 ) -> Response:
     committee = _validate_live_committee(committee)
+    if broadcasts_only:
+        def active_broadcasts():
+            with connect(get_settings().database_url) as connection:
+                result = LiveRepository(connection).active_transcript_snapshot(
+                    committee, broadcast_id, broadcasts_only=True)
+                for broadcast in result["broadcasts"]:
+                    if broadcast.get("source_system") == "assembly.webcast.go.kr":
+                        broadcast.update(meeting_metadata(broadcast.get("external_id")))
+                return result
+        return _public_json_response(('active-broadcasts', committee, broadcast_id), active_broadcasts, ttl=2)
     return _public_json_response(('snapshot', committee, broadcast_id),
         lambda: live_transcript_snapshot(committee, broadcast_id), ttl=2)
 
@@ -1759,9 +1770,42 @@ def ended_live_broadcast_transcript(broadcast_id: UUID) -> dict[str, object]:
 
 
 @app.get("/api/live/broadcasts/{broadcast_id}/brief", tags=["live"])
-def ended_live_broadcast_brief_response(broadcast_id: UUID) -> Response:
+def ended_live_broadcast_brief_response(broadcast_id: UUID, screen: bool = False) -> Response:
+    if screen:
+        from .services.report_presentation import report_screen_record
+        return _public_json_response(('brief-screen', broadcast_id),
+            lambda: report_screen_record(ended_live_broadcast_brief(broadcast_id)), ttl=5)
     return _public_json_response(('brief', broadcast_id),
         lambda: ended_live_broadcast_brief(broadcast_id), ttl=5)
+
+
+@app.get("/api/live/broadcasts/{broadcast_id}/brief/source-supplement", tags=["live"])
+def meeting_report_source_supplement(broadcast_id: UUID, structure_id: UUID) -> dict:
+    from .services.meeting_brief import meeting_transcript_hash
+    from .services.transcript_presentation import apply_speaker_overrides, group_transcript_segments
+    with connect(get_settings().database_url) as c:
+        row = c.execute("""SELECT b.source_last_event_cursor,b.transcript_hash,s.source_snapshot
+            FROM meeting_topic_structures s JOIN meeting_briefs b ON b.id=s.meeting_brief_id
+            JOIN live_broadcasts l ON l.id=b.broadcast_id
+            WHERE s.id=%s AND b.broadcast_id=%s AND s.status='READY' AND l.institution='LEGISLATURE'""",
+            (structure_id, broadcast_id)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="해당 회의의 구조화 버전을 찾을 수 없습니다.")
+        cursor, expected_hash, snapshot = row
+        rows = c.execute("""SELECT DISTINCT ON (r.segment_id) r.segment_id,r.id,r.event_cursor,
+              r.received_at,r.text,r.speaker_label,r.is_final,r.source_payload->'speaker_segments'
+            FROM transcript_segments s JOIN transcript_segment_revisions r ON r.segment_id=s.id
+            WHERE s.broadcast_id=%s AND r.event_cursor<=%s ORDER BY r.segment_id,r.event_cursor DESC""",
+            (broadcast_id, cursor))
+        keys = ('segment_id','revision_id','cursor','received_at','text','speaker_label','is_final','source_speaker_segments')
+        segments = [{**dict(zip(keys, r)), 'broadcast_id': broadcast_id} for r in rows]
+        turns = group_transcript_segments(apply_speaker_overrides(segments, {}))
+        if meeting_transcript_hash(turns) != expected_hash or expected_hash != snapshot.get('transcript_hash'):
+            raise HTTPException(status_code=409, detail="보고서 작성 시점의 자막과 원문을 대조할 수 없습니다.")
+        represented = {a['evidence_id'] for a in snapshot['atoms']}
+        fields = ('utterance_id', 'content_hash', 'speaker_label', 'text', 'start_at', 'segment_count')
+        return {'authority_status': 'PROVISIONAL', 'structure_id': structure_id,
+                'items': [{k: t[k] for k in fields} for t in turns if t['utterance_id'] not in represented]}
 
 
 def ended_live_broadcast_brief(broadcast_id: UUID) -> dict[str, object]:
@@ -2279,6 +2323,7 @@ def ended_live_broadcast_brief_evidence(
     entity_type: str,
     entity_id: str,
     view: str | None = None,
+    cited_spans: bool = False,
 ) -> dict[str, object]:
     if view not in {None, "official", "structured", "provisional"}:
         raise HTTPException(status_code=422, detail="unsupported brief view")
@@ -2375,6 +2420,7 @@ def ended_live_broadcast_brief_evidence(
                               if t["id"] == entity_id), None)
                 if not topic:
                     raise HTTPException(status_code=404, detail="요약 주제를 찾을 수 없습니다.")
+                citation_entity = topic
                 evidence_ids = list(topic.get("evidence_ids") or [])
                 official_ids = list(topic.get("official_evidence_ids") or [])
             elif entity_type == "topic_group":
@@ -2390,6 +2436,7 @@ def ended_live_broadcast_brief_evidence(
                         status_code=404, detail="대상 주제를 찾을 수 없습니다."
                     )
                 group_topic_ids = [str(value) for value in group.get("topic_ids") or []]
+                citation_entity = group
                 evidence_ids = [str(value) for value in group.get("evidence_ids") or []]
                 official_ids = []
                 for topic_id in group_topic_ids:
@@ -2399,12 +2446,22 @@ def ended_live_broadcast_brief_evidence(
                         if value not in official_ids:
                             official_ids.append(value)
             else:
+                citation_entity = None
                 evidence_ids = repository.evidence_ids(
                     {"brief": evidence_brief}, entity_type, entity_id
                 )
                 official_ids = official_evidence_ids(
                     evidence_brief, entity_type, entity_id
                 )
+            if citation_entity and cited_spans and view == 'structured' and evidence_brief.get('topic_structure'):
+                from .services.report_presentation import cited_summary_excerpts
+                source_snapshot = TopicStructureRepository(connection).snapshot(
+                    evidence_brief['topic_structure']['revision_id'])
+                excerpts = cited_summary_excerpts(evidence_brief, source_snapshot, citation_entity, entity_type=entity_type)
+                if excerpts:
+                    return {'broadcast_id': broadcast_id, 'entity_type': entity_type, 'entity_id': entity_id,
+                            'source': 'LIVE_CITED_SPAN', 'authority_status': 'PROVISIONAL',
+                            'items': excerpts, 'count': len(excerpts)}
             if not evidence_ids and not official_ids:
                 raise HTTPException(
                     status_code=404, detail="연결된 근거 발언이 없습니다."

@@ -678,11 +678,13 @@ class LiveRepository:
         self,
         committee_name: str | None = None,
         broadcast_id: uuid.UUID | None = None,
+        *, broadcasts_only: bool = False,
     ) -> dict[str, Any]:
         return self._transcript_snapshot(
             committee_name,
             lifecycle_status="LIVE",
             broadcast_id=broadcast_id,
+            broadcasts_only=broadcasts_only,
         )
 
     def recent_transcript_snapshot(
@@ -1522,6 +1524,7 @@ class LiveRepository:
         lifecycle_status: str,
         broadcast_id: uuid.UUID | None = None,
         include_test: bool = False,
+        broadcasts_only: bool = False,
     ) -> dict[str, Any]:
         if lifecycle_status not in {"LIVE", "ENDED"}:
             raise ValueError("unsupported lifecycle status")
@@ -1577,6 +1580,8 @@ class LiveRepository:
             "ended_at",
         )
         broadcast_items = [dict(zip(columns, row, strict=True)) for row in broadcasts]
+        if broadcasts_only:
+            return {"broadcasts": broadcast_items}
         broadcast_ids = [item["broadcast_id"] for item in broadcast_items]
         if not broadcast_ids:
             return {"broadcasts": [], "segments": [], "cursor": 0}

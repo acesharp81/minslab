@@ -250,3 +250,16 @@ def test_existing_exclusion_without_source_checkbox_is_completed_but_stale_is_no
  assert campaign.verify_document(s,did,None,{did:doc})['verdict']=='ERROR'
  doc['source_changed']=False;doc['decision']['source_revision_no']-=1
  assert campaign.verify_document(s,did,None,{did:doc})['verdict']=='ERROR'
+
+
+def test_later_business_decision_is_not_replaced_by_old_campaign_error(env):
+ s,store,did,pid,_=ready(env)
+ d=queue(s)['items'][0]
+ save(s,did,d['source_revision_no'],d['review_revision_no'],'EXCLUDED','UNASSIGNED',[],[],'위임 담당자','일반 안내자료임을 원문 확인',True)
+ docs={d['id']:d for d in queue(s)['items']}
+ old=dict(stage='ANALYSIS_ERROR',verdict='HOLD',created=1,reason='과거 모델 오류')
+ result=campaign.verify_document(s,did,old,docs)
+ assert result['verdict']=='NO' and result['origin']=='EXISTING_BUSINESS_DECISION'
+ assert result['effects']==[]
+ docs[did]['source_changed']=True
+ assert campaign.verify_document(s,did,old,docs)['verdict']=='ERROR'

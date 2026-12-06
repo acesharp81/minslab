@@ -593,7 +593,7 @@ class HomeService:
             result = []
             for record in records:
                 payload = record.payload
-                if payload.get("base_date", "9999") > day.isoformat():
+                if not payload.get("base_date") or payload["base_date"] > day.isoformat():
                     continue
                 row = dict(payload, id=record.entity_id, source_id=record.source_id, revision_no=record.revision_no,
                            recorded_at=as_utc(record.recorded_at).isoformat(),source_revision_id=record.id,
@@ -1171,6 +1171,10 @@ class HomeService:
             before = dict(program_id=row.program_id, policy_id=row.policy_id, status=row.status,
                           basis=row.basis, evidence_url=row.evidence_url, revision_no=row.revision_no)
             row.program_id, row.status, row.basis, row.evidence_url = program_id, status, basis, evidence_url
+            # A confirmed program-project edge must carry its parent's policy.
+            # Previously UNASSIGNED survived here and hid the approved project.
+            if status != 'RELEASED':
+                row.policy_id = target.policy_id if target else 'UNASSIGNED'
             row.revision_no += 1
             row.reviewed_at = now()
             after = dict(program_id=row.program_id, policy_id=row.policy_id, status=row.status,

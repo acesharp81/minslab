@@ -1,0 +1,47 @@
+{
+  "canonical_projects": [
+    {
+      "id": "PRO_9ac25f1509bc7f37adddafd1",
+      "name": "인천가정2 B2",
+      "policy_status": "CONFIRMED",
+      "units": 308,
+      "stage_date": "2025-06-30",
+      "inferred": false,
+      "source_proposal": "STA_47c7af8978918ff2b876a2ba"
+    },
+    {
+      "id": "PRO_421fe0f0243dd68b11f2712c",
+      "name": "인천계양 A9",
+      "policy_status": "CONFIRMED",
+      "units": 317,
+      "stage_date": "2025-09-30",
+      "inferred": false,
+      "source_proposal": "STA_2119f0b021da49b38615d5d7"
+    },
+    {
+      "id": "PRO_3f8c1fea26831aa04fcfdcb7",
+      "name": "인천영종 A-24BL 아파트 건설공사 12공구",
+      "policy_status": "CONFIRMED",
+      "units": 641,
+      "stage_date": "2025-06-30",
+      "inferred": false,
+      "source_proposal": "STA_d0c8d087487385dc61a27963"
+    }
+  ],
+  "metric": {
+    "date": "2026-10-21",
+    "units": 81131,
+    "confirmed_units": 81131,
+    "policy_confirmed_units": 81131,
+    "review_units": 0,
+    "origin": "SOURCE_OR_MANUAL",
+    "manual_units": 79213,
+    "inferred_units": 68720,
+    "evidence_urls": [
+      "https://dwce.co.kr/business/performance"
+    ]
+  },
+  "policy_net_added_units": 0,
+  "upgraded_inferred_units": 1266,
+  "previous_answer_corrected": true
+}

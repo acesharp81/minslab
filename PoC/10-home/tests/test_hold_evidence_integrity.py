@@ -139,3 +139,60 @@ def test_business_completion_keeps_pinned_reanalysis_task_visible():
     assert row['reanalysis_required'] and row['state']=='DONE'
     with patch('backend.hold_review.load',return_value={'DOC_test':dict(review,current=False)}):
         assert not attach_reviews(None,[dict(subject='DOC_test')])[0].get('reanalysis_required')
+
+
+def test_research_candidate_refs_are_exported_without_inventing_research_body(env):
+ from backend.hold_evidence_integrity import references
+ s,store,did,_=env;p=proposal(env)
+ record=dict(role='officer',subject='STA_test',state='HOLD',stage='STAGE_RESEARCH',result=dict(candidate=p),body_text='',evidence=[])
+ refs=references(record['result']);assert p['source_ref'] in refs
+ pkg=package(record,[record],load_registry(s,refs))
+ assert pkg['body']=='' and not pkg['metric_approved']
+ assert pkg['evidence_registry'][0]['status']=='PINNED_REVISION_MATCHED'
+ assert pkg['reference_validation']['selected_ref']==p['source_ref']
+
+
+def test_pending_export_keeps_execution_errors_separate_from_hold(env):
+ s,store,did,_=env
+ records=[dict(role='officer',subject='STA_error',state='ERROR',verdict='ERROR',stage='STAGE_RESEARCH_ERROR',result={},body_text='',evidence=[]),dict(role='officer',subject='STA_hold',state='HOLD',verdict='HOLD',stage='STAGE_RESEARCH',result={},body_text='',evidence=[])]
+ with patch.object(inbox,'items',return_value=records):
+  rows=list(csv.DictReader(io.StringIO(inbox.export_csv(s,store,'officer',unique=True).lstrip('\ufeff'))))
+ assert len(rows)==2
+ assert rows[0]['실행오류수']=='1' and rows[0]['상태']=='실행 오류 · 재시도 필요'
+ assert rows[1]['실행오류수']=='0' and rows[1]['미완료구분']=='판단보류'
+
+
+def test_stage_research_exports_new_recovery_without_repinning_old_candidate(env):
+ from backend.ai_agents_store import record
+ from backend.publication_supplements import save
+ s,store,did,_=env;p=proposal(env);saved=sr.propose(s,p)
+ record(store,'officer',saved['id'],'test','run','HOLD',stage='STAGE_RESEARCH',verdict='HOLD',result={},body_text='',evidence=[])
+ with s.sessions.begin() as db:
+  old=sr.current(db,'document_evidence',did)
+  source,_=upsert_revision(db,'document_evidence','seoul_press_watch','test',dict(old.payload,text='새 판본 공개자료'), 'new-source')
+  rev=source.revision_no
+ body='새 공식 원문의 사업명과 사업시행 변경승인 경과입니다. 전체 물량은 추가 확인이 필요합니다.'
+ save(s,did,rev,body,'공식 상세 원문 재수집',[],'테스트 담당자','a'*64,allow_existing=True)
+ r=next(r for r in inbox.items(s,store,'officer',True) if r['subject']==saved['id'])
+ assert r['body_text']==body and r['reanalysis_required']
+ assert r['result']['candidate']['source_ref']==p['source_ref']
+ assert r['body_source_revision_no']==rev and r['source_revision_no']==p['source_ref']['revision_no']
+ assert not r['result']['candidate']['auto_eligible']
+
+
+def test_menu_body_is_exported_as_not_article(env):
+ s,store,did,_=env
+ record=dict(role='collection',subject=did,state='HOLD',stage='ANALYZED',title='K-apt 공동주택관리정보시스템',body_text='페이지 진입중입니다. 단지검색 검색결과 '+('메뉴 '*30),evidence=[],result={})
+ with patch.object(inbox,'items',return_value=[record]):
+  row=list(csv.DictReader(io.StringIO(inbox.export_csv(s,store,'collection').lstrip('\ufeff'))))[0]
+ assert row['증빙상태']=='BODY_NOT_ARTICLE'
+ assert json.loads(row['증빙패키지_JSON'])['body_quality']=='BOILERPLATE'
+
+
+def test_stage_bridge_recovery_requires_matching_pinned_bridge(env):
+ s,_,did,_=env
+ with s.sessions.begin() as db:
+  bridge,_=upsert_revision(db,'evidence_bridge','cross_source','review-fixture',dict(source_entity_id=did,source_revision_no=3),'fixture')
+  ref=sr.reference(bridge)
+ assert inbox.stage_documents(s,[dict(id='STA_bridge',source_ref=ref)])=={'STA_bridge':(did,3)}
+ assert inbox.stage_documents(s,[dict(id='STA_bridge',source_ref=dict(ref,hash='f'*64))])=={}

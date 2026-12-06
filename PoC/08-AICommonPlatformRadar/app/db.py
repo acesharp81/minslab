@@ -101,6 +101,13 @@ def push_deferred_supabase_changes(session: Session) -> bool:
 SessionLocal = sessionmaker(bind=engine, class_=RadarSession, autoflush=False, expire_on_commit=False)
 
 
+@event.listens_for(Base.metadata, "after_create")
+def _install_classification_projection(_metadata, connection, **_kwargs) -> None:
+    from .services.classification_projection import install_projection
+
+    install_projection(connection)
+
+
 def init_db() -> None:
     from . import models  # noqa: F401
 

@@ -7,6 +7,20 @@ from app.services.live_topic_mapping import MAPPING_VERSION
 from app.main import _public_meeting_brief
 
 
+def test_exhausted_narrative_preserves_blocked_ids_without_five_minute_loop():
+    from datetime import datetime, timedelta, timezone
+    from app.ingestion.report_finalization import deferred_outcome
+    now = datetime(2026, 11, 12, tzinfo=timezone.utc)
+    state = deferred_outcome({'status': 'REVIEW_REQUIRED', 'blocked_issues': ['topic']}, now=now)
+    assert state['status'] == 'DEFERRED'
+    assert state['wait_reason'] == 'NARRATIVE_REPAIR_EXHAUSTED'
+    assert state['blocked_issues'] == ['topic']
+    assert datetime.fromisoformat(state['retry_after']) == now + timedelta(hours=6)
+    transient = deferred_outcome({'status': 'RETRY_DEFERRED', 'reason': 'HTTP_503'}, now=now)
+    assert datetime.fromisoformat(transient['retry_after']) == now + timedelta(minutes=5)
+    assert transient['wait_reason'] == 'HTTP_503'
+
+
 def structure():
     return {'topic_structure':{'automatic_review':{'status':'COMPLETED'},'rejected':[], 'uncertain':[]},
             'topic_grouping':{'unclassified_topic_count':0},

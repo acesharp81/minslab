@@ -1,0 +1,30 @@
+{
+  "method": "현재 정책 집계 입력에서 이번 송림4 관리 원장 확정만 이전 확정 연결 근거로 대체한 읽기 전용 재계산; DB 변경 없음",
+  "before_units": 81131,
+  "after_units": 81131,
+  "net_added_units": 0,
+  "reviewed_construction_units": 2622,
+  "already_counted_units": 1198,
+  "not_policy_attributed_units": 1424,
+  "previous_bridge": {
+    "id": "EVI_8b24d3165130ebf0f9127c74",
+    "revision_no": 1,
+    "recorded_at": "2026-10-21 14:16:32.589433+00:00",
+    "hash": "1eec412985633b017ad2f007c1c63aacf0479f746ef3f941979ccc0bb488e53f",
+    "fact": {
+      "stage": "CONSTRUCTION",
+      "kind": "ACTUAL",
+      "milestone": "CONSTRUCTION",
+      "date": "2024-07-10",
+      "units": 1198,
+      "date_basis": "EVENT",
+      "source_event_date": "2024-07-10",
+      "source_type": "OFFICIAL",
+      "basis": "LH 2026년7월 공사추진현황의 송림4 단일블록 건축 행:1198호·착공24-07-10",
+      "evidence_url": "https://www.lh.or.kr/boardDownload.es?bid=0007&list_no=654682&seq=14"
+    }
+  },
+  "conclusion_status": "SUPERSEDED_INCORRECT_IDENTITY_INTERPRETATION",
+  "correction": "원천 레코드 직접 매핑만 검사하여 대표 사업의 기존 정책 연결을 누락했다. 1,424호 전체가 정책 미귀속이라는 해석은 철회. 대표 사업 포함 물량은 308+641+317=1,266호.",
+  "superseded_by": "canonical-policy-verification.json"
+}

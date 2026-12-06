@@ -4,11 +4,58 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
 STRUCTURE_VERSION = 'discussion-structure/1.1'
+WINDOW_PROFILE = 'caption-windows/1'
+
+
+class SourceWindowMismatch(ValueError):
+    """The immutable caption versions do not reproduce the stored source window."""
+
+
+def source_window(ends: list[int], start: int, end: int) -> slice:
+    # Text is joined with one separator between source captions. An end just
+    # after that separator still belongs to the preceding caption.
+    first = bisect_right(ends, start)
+    stop = bisect_left(ends, end) + 1
+    if stop > 1 and ends[stop - 2] + 1 == end:
+        stop -= 1
+    return slice(first, stop)
+
+
+def narrow_legacy_windows(snapshot: dict[str, Any], texts: dict[tuple[str, str], str]) -> None:
+    """Verify the original bytes/offsets and revision order before narrowing any references."""
+    sources = {}
+    for atom in snapshot['atoms']:
+        key = atom['evidence_id']
+        segments, revisions = atom['segment_ids'], atom['revision_ids']
+        if key not in sources:
+            if len(segments) != len(revisions):
+                raise SourceWindowMismatch('SOURCE_REVISION_COUNT')
+            parts = [texts.get(pair) for pair in zip(segments, revisions)]
+            if not parts or not all(parts):
+                raise SourceWindowMismatch('SOURCE_REVISION_MISSING')
+            text = ' '.join(parts)
+            if hashlib.sha256(text.encode()).hexdigest() != atom['content_hash']:
+                raise SourceWindowMismatch('SOURCE_TEXT_HASH')
+            ends = []
+            for part in parts:
+                ends.append((ends[-1] + 1 if ends else 0) + len(part))
+            sources[key] = (text, segments, revisions, ends)
+        text, original_segments, original_revisions, ends = sources[key]
+        offset = atom['offset']
+        end = offset + len(atom['text'])
+        if (segments != original_segments or revisions != original_revisions or
+                text[offset:end] != atom['text'] or
+                hashlib.sha256(text.encode()).hexdigest() != atom['content_hash']):
+            raise SourceWindowMismatch('SOURCE_WINDOW_MISMATCH')
+        window = source_window(ends, offset, end)
+        atom.update(segment_ids=segments[window], revision_ids=revisions[window])
+    snapshot['window_profile'] = WINDOW_PROFILE
 CONSOLIDATION_BATCH = 100002
 CONSOLIDATION_PROFILE = 'indexed-partitions/3'
 ROLES = ['QUESTION', 'ANSWER', 'POSITION', 'REQUEST', 'PROCEDURE', 'UNCERTAIN']
@@ -50,22 +97,29 @@ def build_snapshot(item: dict[str, Any], utterances: list[dict[str, Any]]) -> di
             continue
         seen.add(evidence_id)
         text = str(utterance.get('text') or '')
+        segments = [str(x) for x in utterance.get('segment_ids', [])]
+        revisions = [str(x) for x in utterance.get('revision_ids', [])]
+        ends = utterance.get('segment_ends')
+        if ends is not None and (not ends or len(ends) != len(segments) or
+                                 len(ends) != len(revisions) or ends[-1] != len(text)):
+            raise SourceWindowMismatch('SOURCE_BOUNDARIES')
         # Full source is retained; long turns become overlapping windows, not truncation.
         for offset in range(0, max(1, len(text)), 2050):
             content = text[offset:offset + 2200]
             if not content.strip():
                 continue
+            window = source_window(ends, offset, offset + len(content)) if ends else slice(None)
             atoms.append({
                 'id': 'a-' + digest([evidence_id, offset, content])[:16],
                 'evidence_id': evidence_id, 'offset': offset, 'text': content,
                 'content_hash': utterance.get('content_hash'),
-                'revision_ids': [str(x) for x in utterance.get('revision_ids', [])],
-                'segment_ids': [str(x) for x in utterance.get('segment_ids', [])],
+                'revision_ids': revisions[window], 'segment_ids': segments[window],
                 'sequence': index, 'hints': hints[evidence_id],
                 'before': str(utterances[index - 1].get('text') or '')[-250:] if index else '',
                 'after': str(utterances[index + 1].get('text') or '')[:250] if index + 1 < len(utterances) else '',
             })
-    return {'brief_id': str(item['brief_id']), 'source_hash': source_hash(brief),
+    return {**({'window_profile': WINDOW_PROFILE} if all('segment_ends' in u for u in utterances) else {}),
+            'brief_id': str(item['brief_id']), 'source_hash': source_hash(brief),
             'transcript_hash': item['transcript_hash'], 'atoms': atoms,
             'missing_evidence_ids': sorted(set(hints) - seen),
             'source_evidence_count': len(hints), 'source_utterance_count': len(utterances)}
@@ -552,6 +606,8 @@ def materialize(brief: dict[str, Any], snapshot: dict[str, Any], facets: list[di
         'execution_status': 'COMPLETED',
         'quality_status': 'REVIEW_REQUIRED' if rejected or uncertain or unlinked_request_evidence or snapshot['missing_evidence_ids'] else 'EVIDENCE_VALIDATED',
         'source_atom_count': len(snapshot['atoms']), 'source_evidence_count': snapshot['source_evidence_count'],
+        'unrepresented_turn_count': max(0, snapshot.get('source_utterance_count', 0)
+                                        - len({a['evidence_id'] for a in snapshot['atoms']})),
         'classified_atom_count': len({f['atom_id'] for f in facets}),
         'issue_count': len(topics), 'parent_count': len(groups),
         'document_request_count': len(document_requests),
