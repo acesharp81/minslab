@@ -51,6 +51,7 @@ services:
       retries: 5
       start_period: 60s
   worker:
+    extends: {file: deploy/worker-environment.json, service: worker}
     image: poc10-home:local
     container_name: poc10-home-worker
     logging: *home-logging
@@ -60,7 +61,6 @@ services:
     cpus: 1.0
     restart: unless-stopped
     init: true
-    env_file: .env
     environment:
       POC10_DATABASE_URL: postgresql+psycopg://home:${POC10_DB_PASSWORD}@db:5432/home
     volumes:
@@ -75,6 +75,7 @@ services:
       retries: 3
       start_period: 60s
   area-worker:
+    extends: {file: deploy/worker-environment.json, service: area-worker}
     image: poc10-home:local
     container_name: poc10-home-area-worker
     logging: *home-logging
@@ -84,7 +85,6 @@ services:
     cpus: 0.75
     restart: unless-stopped
     init: true
-    env_file: .env
     environment:
       POC10_DATABASE_URL: postgresql+psycopg://home:${POC10_DB_PASSWORD}@db:5432/home
     volumes:
@@ -100,6 +100,7 @@ services:
       start_period: 60s
 
   ai-worker:
+    extends: {file: deploy/worker-environment.json, service: ai-worker}
     image: poc10-home:local
     container_name: poc10-home-ai-worker
     logging: *home-logging
@@ -110,7 +111,6 @@ services:
     cpus: 0.5
     restart: unless-stopped
     init: true
-    env_file: .env
     environment:
       POC10_DATABASE_URL: postgresql+psycopg://home:${POC10_DB_PASSWORD}@db:5432/home
     volumes:

@@ -83,7 +83,8 @@ class HomePolicyWriteBoundaryTests(unittest.IsolatedAsyncioTestCase):
         status,seen=await run(True,b'https://example.test')
         self.assertEqual(status,200);self.assertNotEqual(seen[0].headers['x-home-admin'],'forged')
 
-        for path in ('/poc/home/api/admin/project-information/PRO_TEST','/poc/home/api/admin/publication-reviews/DOC_TEST',
+        for path in ('/poc/home/api/project-collection/slices/start',
+                     '/poc/home/api/admin/project-information/PRO_TEST','/poc/home/api/admin/publication-reviews/DOC_TEST',
                      '/poc/home/api/admin/ai-collection/settings',
                      '/poc/home/api/admin/ai-collection/runs',
                      '/poc/home/api/admin/ai-collection/runs/test-run/stop'):

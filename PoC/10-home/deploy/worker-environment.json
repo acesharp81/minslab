@@ -1,0 +1,61 @@
+{
+  "services": {
+    "worker": {
+      "environment": [
+        "POC10_DATABASE_URL",
+        "POC10_DATA_DIR",
+        "POC10_AUTO_COLLECT",
+        "POC10_COLLECTION_INTERVAL_SECONDS",
+        "POC10_API_REQUEST_INTERVAL",
+        "POC10_FETCH_ATTEMPTS",
+        "POC10_BUILDING_DETAIL_DONGS",
+        "POC10_BUILDING_DETAIL_DONGS_PER_BATCH",
+        "POC10_BUILDING_DETAIL_QUERY_WORKERS",
+        "POC10_BUILDING_DONGS_PER_BATCH",
+        "POC10_GENERAL_PERMIT_DONGS_PER_BATCH",
+        "POC10_GENERAL_PERMIT_QUERY_WORKERS",
+        "POC10_PERMIT_DISTRICT_LIMIT",
+        "POC10_GEOCODE_PER_KIND_REGION",
+        "POC10_NOTICE_START_DATE",
+        "POC10_EUM_BACKFILL_PAGES",
+        "POC10_EUM_DETAILS_PER_BATCH",
+        "POC10_EUM_DETAIL_WORKERS",
+        "POC10_BUILDING_HUB_SERVICE_KEY",
+        "POC10_BUILDING_REGISTER_SERVICE_KEY",
+        "POC10_GENERAL_BUILDING_SERVICE_KEY",
+        "POC10_CHEONGYAK_SERVICE_KEY",
+        "POC10_IH_SERVICE_KEY",
+        "POC10_LH_NOTICE_SERVICE_KEY",
+        "POC10_SH_SERVICE_KEY",
+        "POC10_MOLIT_STAT_API_KEY",
+        "POC10_VWORLD_API_KEY",
+        "POC10_SEOUL_OPEN_API_KEY",
+        "POC10_GG_OPEN_API_KEY",
+        "POC10_SGIS_CONSUMER_KEY",
+        "POC10_SGIS_CONSUMER_SECRET",
+        "POC10_KOSIS_API_KEY"
+      ]
+    },
+    "area-worker": {
+      "environment": [
+        "POC10_DATABASE_URL",
+        "POC10_DATA_DIR"
+      ]
+    },
+    "ai-worker": {
+      "environment": [
+        "POC10_DATABASE_URL",
+        "POC10_DATA_DIR",
+        "OPENAI_API_KEY",
+        "OpenAI_API_KEY",
+        "UPSTAGE_SECRET_KEY",
+        "UPSTAGE_SECRET_KEY2",
+        "SHARED_SOLAR_POOL",
+        "SHARED_SOLAR_UNLIMITED",
+        "POC10_SHARED_BUDGET_REQUIRED",
+        "USAGE_GATEWAY_URL",
+        "USAGE_METER_TOKEN"
+      ]
+    }
+  }
+}

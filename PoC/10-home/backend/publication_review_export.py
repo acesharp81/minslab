@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from sqlalchemy import select, tuple_
 from .db import Revision, now
+from .csv_cells import spreadsheet_cell
 from .publication_reviews import queue, STATES, KIND
 from .source_authority import LABELS
 
@@ -34,8 +35,7 @@ FIELDS = (
 
 def cell(value):
     """Quote spreadsheet formulas without losing commas/newlines or Korean."""
-    text = '' if value is None else str(value)
-    return "'" + text if text.lstrip().startswith(('=', '+', '-', '@')) or text.startswith(('\t', '\r', '\n')) else text
+    return '' if value is None else str(spreadsheet_cell(value))
 
 
 def _export(service, status='ALL', priority=None, search='', structured=False):
