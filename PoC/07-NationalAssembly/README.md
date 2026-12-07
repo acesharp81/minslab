@@ -1,16 +1,16 @@
 # 국정ON — 서비스·운영·개발 원천 설명서
 
 <!-- gukjeongon-demo:start -->
-## 국정ON · 30초 시연 영상
+## 국정ON · 4분 27초 시연 영상
 
-국회·국무회의 실시간 기록, 카카오톡 키워드 알림, 공식자료 비교와 정책 흐름을 소개합니다. **한국어 내레이션 · 자막 · 배경음악 포함**
+관심 발언을 카카오톡으로 받아 보고, AI 요약의 근거를 공식 회의록과 대조합니다. 인공지능 관련 발언 73건을 모아 내보내는 과정과 국회·국무회의 논의가 의안으로 이어진 사례도 살펴봅니다. **한국어 내레이션 · 자막 · 배경음악 포함**
 
 <!-- GitHub renders the attachment as a player; GitLab converts the fallback MP4 image to a player. -->
-<video src="https://github.com/user-attachments/assets/a5202c2d-3558-4531-97ad-0832ddd39b47" controls width="960">
-  <img src="docs/demo/gukjeongon-demo-30s.mp4" alt="국정ON — 실시간 국회 및 국무회의 모니터링 서비스 30초 시연 영상" width="960">
+<video src="https://github.com/user-attachments/assets/65a8b61d-b5a9-4b5c-aaf0-6dc7d2169068" controls width="960">
+  <img src="docs/demo/gukjeongon-extended.mp4" alt="국정ON — 실시간 국회 및 국무회의 모니터링 서비스 4분 27초 시연 영상" width="960">
 </video>
 
-[▶ 영상 크게 보기 · MP4](docs/demo/gukjeongon-demo-30s.mp4) · [한국어 자막 SRT](docs/demo/gukjeongon-demo-30s.ko.srt) · [국정ON 서비스](https://kjon.aigov.go.kr/)
+[▶ 영상 크게 보기 · MP4](docs/demo/gukjeongon-extended.mp4) · [한국어 자막 SRT](docs/demo/gukjeongon-extended.ko.srt) · [국정ON 서비스](https://kjon.aigov.go.kr/)
 
 음악은 Kevin MacLeod의 “Carefree”입니다. [CC BY 4.0 · 출처와 편집 정보](docs/demo/MUSIC_LICENSE.txt)
 <!-- gukjeongon-demo:end -->
