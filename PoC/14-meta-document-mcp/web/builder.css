@@ -1,0 +1,45 @@
+#write button,#example,#applyAll {margin-top:12px}
+.example {line-height:2}
+.example strong {display:block;text-align:center;font:700 20px/2 "Batang",serif;border-bottom:2px solid #213e35;margin-bottom:20px}
+.tools {margin-bottom:14px}
+.tools .tabs,.tools .actions {margin:0}
+.tools .tabs button {flex:auto}
+#page {font:16px/2 "Noto Serif CJK KR",Batang,serif;max-height:60vh;overflow:auto;white-space:pre-wrap;padding:24px;min-height:230px}
+.para {margin:9px 0;position:relative}
+.para:first-child {text-align:center;font-size:1.18em;font-weight:700}
+.cell {padding:5px 10px;border:1px solid #d3ded9;margin:-1px 0 0}
+.lock {background:#eee;color:#575e5a}
+.lock:after {content:attr(data-note);display:block;font:12px/1.5 sans-serif}
+.token {cursor:pointer;border-radius:4px;background:#d9f3e7;color:#105745;box-shadow:0 0 0 2px #d9f3e7}
+.token.proposed {background:#fff1c7;color:#775009;box-shadow:none;border-bottom:2px dotted #ce982e}
+.token:hover {outline:2px solid #20735f}
+#fieldsList,#suggestions {display:grid;gap:7px;margin-top:12px;max-height:360px;overflow:auto}
+#fieldsList button,#suggestions button {text-align:left;overflow-wrap:anywhere}
+#suggestions button {background:#fff7df;color:#765109}
+.token.contextPick,#suggestions button.contextPick {background:#e9efff;color:#244987;border-color:#a2bceb}
+#fieldsList small,#suggestions small {display:block;color:var(--gray);margin-top:4px}
+details {margin-top:12px}
+summary {cursor:pointer;color:var(--green);font-size:14px}
+dialog {width:min(440px,95vw);padding:0;border:1px solid var(--line);border-radius:18px;color:inherit;max-height:90dvh}
+dialog form {border:none;padding:20px}
+dialog::backdrop {background:#163b3340}
+dialog label {margin-top:10px}
+dialog input,dialog textarea,dialog label select {padding:8px;font-size:14px;margin-top:4px}
+.pair {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.check {display:flex;gap:8px;align-items:center}
+.check input {width:auto;margin:0}
+#problem {color:#a14117}
+#next {width:auto;font-size:14px;flex:1;padding:10px}
+#selectedText {max-height:80px;overflow:auto;white-space:pre-wrap}
+#saved .row {padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
+#saved .actions {margin:0}
+#done {background:#e5f4ee;margin-top:16px}
+#use {width:auto;text-align:center;flex:1}
+@media(max-width:760px){
+ .workspace {grid-template-columns:100%}
+ #page {max-height:48vh;padding:14px}
+ dialog {margin:auto auto 0;width:100%;max-width:100%;border-radius:18px 18px 0 0}
+ #done .submit {flex-wrap:wrap}
+ #use {min-width:190px}
+ #saved .row {align-items:stretch}
+}

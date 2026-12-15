@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>메타문서MCP · MinsLab</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg width="38" height="38" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#126454"/>
+        <path d="M12 12v18h14M16 8h9l5 5v13H16zM25 8v6h5M20 18h6m-6 4h4" stroke="white" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg>
+      <span>MinsLab</span><span class="number">PoC 14</span>
+    </div>
+    <span id="status" role="status">한도 조회 중</span>
+  </header>
+  <p><a href="./">← 문서 만들기로 돌아가기</a></p>
+  <h1>모델과 MCP 도구</h1>
+  <p>이미 검토한 문서는 외부 MCP 클라이언트에서도 AI 호출 없이 생성할 수 있습니다.</p>
+  <section id="documents">
+    <h2>확정본을 MCP로 받기</h2>
+    <p>문서 미리보기에서 <strong>외부 MCP에서 같은 문서 받기</strong>를 열고 연결 파일을 받으세요. 파일은 다른 사람과 공유하지 마세요. 작업을 편집하거나 연결을 해제하면 사용할 수 없습니다.</p>
+    <p>14번 프로젝트 폴더에 Python 환경을 준비한 뒤 연결 파일 위치와 새 결과 파일 이름을 지정합니다.</p>
+    <pre><code>.venv/bin/python -m meta_mcp.client ~/Downloads/metadoc-connection.json 결과.hwpx</code></pre>
+    <p>다른 stdio 클라이언트에서는 프로젝트 폴더에서 <code>.venv/bin/python -m meta_mcp.server</code>를 실행하고 <code>METADOC_CONNECTION_FILE</code> 환경변수에 연결 파일의 절대 경로를 지정하세요.</p>
+    <p class="note"><code>template_get</code>으로 항목을 확인하고 <code>metadata_extract</code>로 후보와 출처를 읽습니다. <code>metadata_validate</code>로 확인한 확정본을 <code>document_generate</code>에 전달한 뒤 같은 세션에서 <code>file_ref</code>를 읽으세요. 클라이언트에 원문 인용이 전달될 수 있으므로 합성 자료만 사용하세요.</p>
+  </section>
+
+  <section aria-labelledby="modelTitle">
+    <div class="row">
+      <h2 id="modelTitle">모델 선택</h2>
+      <span class="muted">프로젝트 공용 잔여량</span>
+    </div>
+    <div class="models" id="models" role="radiogroup" aria-labelledby="modelTitle"></div>
+    <template id="card">
+      <label class="model">
+        <span class="row"><strong></strong><input type="radio" name="model"></span>
+        <span class="amount"></span>
+        <progress max="100" aria-label="잔여 비율"></progress>
+        <span class="period"></span>
+      </label>
+    </template>
+    <p class="note">공용 원장 기준 추정치이며 갱신은 한국 시간 기준입니다. 일일 토큰을 모두 써도 월 크레딧으로 자동 전환되지 않습니다.</p>
+  </section>
+
+  <section aria-labelledby="toolTitle">
+    <h2 id="toolTitle">MCP 호출 예시</h2>
+    <div class="example">
+      <div class="sample">
+        <span class="eyebrow">내장 예문</span>
+        <h3>달빛도서관 운영 안내</h3>
+        <p>달빛도서관은 12월부터 매주 수요일에 밤 9시까지 문을 엽니다.</p>
+      </div>
+      <div class="request">
+        <div class="row">
+          <div class="switch">
+            <button type="button" id="input" aria-pressed="true">요청</button>
+            <button type="button" id="output" aria-pressed="false">결과 예시</button>
+          </div>
+          <button type="button" id="copy" disabled>복사</button>
+        </div>
+        <pre><code id="code" aria-live="polite"></code></pre>
+      </div>
+    </div>
+    <p class="note">문맥 추천은 이 서버에서 처리합니다. 홈페이지 관리자는 내장 합성 예제에서 GPT로 변수 추천, 누락값 찾기, 한 줄 요약을 시험할 수 있습니다. 모델을 선택하고 전송할 데이터를 확인한 뒤 매번 동의해야 합니다. 업로드·붙여넣기 자료와 직접 입력한 문구는 보낼 수 없습니다. GPT 시험과 로컬 MCP의 <code>analyze_sample</code>은 공용 한도를 사용합니다.</p>
+  </section>
+</main>
+</body>
+</html>
