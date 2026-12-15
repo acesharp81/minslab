@@ -1,0 +1,35 @@
+main {width:min(970px,94%)}
+nav {margin:0}
+.heading {padding:30px 0 24px}
+.grid {display:grid;grid-template-columns:1.2fr 1fr;gap:20px;align-items:start}
+.steps {display:grid;gap:14px}
+aside,section {background:white;border:1px solid var(--line);border-radius:16px;padding:22px}
+aside {background:#e9f1ed}
+section p,aside p {font-size:14px;line-height:1.75}
+.step {font-size:13px;font-weight:bold;background:var(--soft);color:var(--green);padding:4px 7px;border-radius:6px;float:left;margin-right:10px}
+.step+h2 {line-height:24px}
+.actions {margin-top:14px}
+.primary {width:auto;display:inline-flex;padding:12px 18px}
+.primary:hover {text-decoration:none}
+.paper {margin:0 0 24px}
+.paper h2 {text-align:center;margin-bottom:16px}
+.paper p {font:15px/1.85 Batang,serif;color:#233b35}
+mark {color:#12533e;background:#d9f3e7}
+.foot {margin-top:20px}
+.sheet {margin-top:20px}
+#progress,#difference {color:var(--green);font-weight:600}
+#checks label {display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-weight:500}
+details {margin:20px 0}
+summary {cursor:pointer;font-weight:bold;color:var(--green)}
+input {max-width:340px}
+textarea {display:block;width:100%;padding:12px;font:inherit;margin:8px 0 18px;border-radius:8px;border:1px solid var(--line)}
+.compare {display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:16px;max-width:530px;align-items:center}
+.compare input {margin:0;min-width:0}
+.check input {display:inline;width:auto;margin-right:10px}
+@media(max-width:760px){
+ .grid {grid-template-columns:100%}
+ section,aside {padding:16px}
+ header,.row {flex-wrap:wrap}
+ nav {gap:12px}
+ #checks label {font-size:13px}
+}

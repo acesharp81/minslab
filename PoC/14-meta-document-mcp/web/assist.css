@@ -1,0 +1,20 @@
+dialog.approval {
+  width:min(570px,94vw);
+  max-height:90dvh;
+  padding:clamp(16px,3vw,28px);
+  color:#153735;
+  background:#fff;
+  border:1px solid #c4d8d5;
+  border-radius:16px;
+  box-sizing:border-box;
+  line-height:1.55;
+  margin:auto;
+}
+.approval::backdrop{background:rgba(15,33,37,.48)}
+.approval pre{font:14px/1.65 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32dvh;overflow:auto;padding:12px;background:#f0f6f5;border-radius:8px;}
+.approval pre:empty::before{content:"모델을 선택하면 이번 요청에 포함할 데이터를 보여 드립니다."}
+.approval .agree{display:flex;align-items:flex-start;gap:10px;font-size:15px;margin-block:16px;}
+.approval .agree input{flex:none;width:18px;height:18px;accent-color:#086755;margin-top:3px;}
+.approval .actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.approval select{width:100%;margin-top:6px}
+#suggestions button.modelPick,.token.modelPick{color:#523087;background:#eee5ff;border-color:#cdb7ef}

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>메타문서MCP · 이음</title>
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./work.css">
+  <link rel="stylesheet" href="./assist.css">
+  <script src="./assist.js" defer></script>
+  <script src="./library.js" defer></script>
+  <script src="./trial.js" data-role="writer" defer></script>
+  <script src="./work.js" defer></script>
+  <script src="./reuse.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#126454"/>
+        <path d="M12 12v18h14M16 8h9l5 5v13H16zM25 8v6h5M20 18h6m-6 4h4" stroke="white" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg> 메타문서MCP <span>이음 · PoC 14</span>
+    </div>
+    <nav><a href="./check.html">테스트 안내</a><a href="./fill.html">서식 채우기</a><a href="./models.html">모델과 MCP ↗</a></nav>
+  </header>
+  <div class="intro row">
+    <div><h1>문서 만들기</h1><p id="subtitle">양식에 맞춰 업무자료의 메타정보를 추출하고 HWPX로 받으세요.</p></div>
+    <div class="actions"><a class="create" href="./builder.html">＋ 양식 만들기</a>
+    <a id="fresh" href="./?new" hidden>새 작업</a>
+    <button id="discard" hidden>작업 삭제</button></div>
+  </div>
+  <ol id="steps"><li>자료 등록</li><li>근거 검토</li><li>미리보기와 출력</li></ol>
+  <p id="notice" role="status"></p>
+  <div id="setup" class="columns">
+    <form id="register">
+      <div id="new">
+        <h2>서식과 사업</h2>
+        <label>양식 선택<select id="version"></select></label>
+        <div class="row import"><a href="./builder.html">양식 편집과 보관함</a>
+          <button type="button" id="import">양식 파일 열기</button>
+          <input type="file" id="formFile" hidden accept=".hwpx">
+        </div>
+        <label>사업명<input id="project" required maxlength="60" value="정책실험 워크숍" autocomplete="off"></label>
+      </div>
+      <h2 id="sourceTitle">업무자료 등록</h2>
+      <div class="tabs" id="modes">
+        <button type="button" data-mode="sample">합성 예제</button>
+        <button type="button" data-mode="hwpx">문서 파일</button>
+        <button type="button" data-mode="text">직접 붙여넣기</button>
+      </div>
+      <div id="sample">
+        <label>시험 자료<select id="case"></select></label><p id="note"></p>
+      </div>
+      <div id="hwpx" hidden>
+        <label>업무자료 선택<input type="file" id="files" multiple accept=".hwpx,.txt"></label>
+        <p>HWPX 또는 UTF-8 TXT · 파일당 1 MiB 이내. 본문과 일반 표 셀을 읽습니다. 병합·중첩·보호 셀과 머리말은 제외됩니다.</p>
+      </div>
+      <div id="text" hidden>
+        <label>자료 이름<input id="filename" value="가상 보충자료" maxlength="100"></label>
+        <label>업무자료 원문<textarea id="body" rows="5" placeholder="예) 개최 장소는 가상연수원 2회의실이다."></textarea></label>
+      </div>
+      <label>자료 기준일<input id="date" type="date" required></label>
+      <p class="hint">민감한 정보가 없는 시험 자료만 사용하세요. 서버는 양식 사본과 원문 문단, 검토값을 최대 24시간 보관합니다. 등록한 파일과 입력값은 외부 AI로 보내지 않습니다.</p>
+      <button id="start" class="primary" disabled>자료 등록하고 검토하기 →</button>
+      <button type="button" id="back" hidden>검토로 돌아가기</button>
+    </form>
+    <div class="guide">
+      <div class="row"><h2>선택한 서식</h2><span class="tag">HWPX</span></div>
+      <div class="paper"><div id="document"></div>
+        <div class="foot"><span id="templateCount">변수 3개 · 삽입 4곳</span><span>구조 미리보기</span></div>
+      </div>
+      <div id="guideNotes">
+        <h3>누락과 상충을 시험하려면</h3>
+        <p>운영계획 초안을 등록한 뒤 일정 변경 공문을 추가하세요. 서로 다른 두 개최일을 비교할 수 있습니다. 빠진 장소는 대관 확인서로 보완하세요.</p>
+        <a href="./demo/B-source.hwpx" download>시험용 업무자료 B 받기 ↓</a>
+      </div>
+      <div id="customGuide" hidden>
+        <h3>양식에 넣을 원문을 등록하세요</h3><p id="labels"></p>
+        <p>항목명과 다른 이름, 문장과 표에서 값을 찾습니다. 원문에서 직접 선택할 수도 있습니다.</p>
+        <a href="./demo/project-source.hwpx" download>사업 추진 보고 연습용 업무자료 ↓</a>
+        <a href="./demo/training-source.hwpx" download>교육 모집 안내 연습용 업무자료 ↓</a>
+      </div>
+    </div>
+  </div>
+  <aside id="recent" hidden><h2>최근 작업 이어가기</h2><div id="resume" class="actions"></div></aside>
+  <div id="workspace" hidden>
+    <section class="sources">
+      <div class="row"><h2 id="sourceCount">등록 자료</h2><button id="add">＋ 자료 추가</button></div>
+      <div id="list"></div>
+      <p id="origin" hidden></p>
+      <div id="findContext" class="actions" hidden>
+        <select id="contextSource" aria-label="문맥으로 다시 찾을 자료"></select>
+        <button id="context">문맥으로 누락값 찾기</button>
+        <button id="modelFind" hidden>GPT로 누락값 찾기 · 내장 예제</button>
+        <p>아직 입력하지 않은 항목만 서버 안에서 다시 찾습니다.</p>
+      </div>
+      <div id="ai" hidden><select aria-label="검토 모델" id="model"></select><button id="suggest">AI로 누락 항목 찾기</button>
+        <p>내장 예제의 원문만 외부 모델로 전송합니다. 직접 입력한 값은 유지됩니다.</p>
+      </div>
+    </section>
+    <div class="bar row">
+      <div><h2 id="count"></h2><p id="progress"></p></div>
+      <button id="previewButton">검토용 미리보기 →</button>
+    </div>
+    <div class="tabs" id="fields"></div>
+    <div id="review" class="columns">
+      <section>
+        <div class="row"><h2 id="heading"></h2><span id="state" class="tag"></span></div>
+        <p id="instruction"></p>
+        <div id="candidates"></div>
+        <div id="ruleBox" hidden>
+          <div class="row"><h3 id="ruleName"></h3><span class="tag">이전 확정본 기준</span></div>
+          <div id="inputs"></div>
+          <button id="compose">선택한 근거로 문구 다시 만들기</button>
+          <button id="modelWrite" hidden>GPT로 요약 초안 받기 · 내장 예제</button>
+          <details id="ruleEdit">
+            <summary>요약 규칙 복제와 복구</summary>
+            <label>새 규칙의 글자 수 상한<input id="ruleLimit" type="number" min="1" step="1"></label>
+            <div class="actions"><button id="clone">선택한 근거와 제한으로 복제</button></div>
+            <label>저장한 규칙<select id="history"></select></label>
+            <div class="actions"><button id="restore">이 버전으로 복구</button></div>
+            <p>규칙을 바꾸면 요약만 다시 검토합니다. 분량만 바꾸면 문구를 유지하고, 근거가 바뀌면 다시 작성합니다.</p>
+            <div class="actions"><button id="keepRule">현재 규칙 보관</button>
+              <button id="applyRule" hidden>보관한 규칙 불러오기</button><button id="forgetRule" hidden>보관 해제</button></div>
+            <p id="presetStatus" role="status"></p>
+          </details>
+        </div>
+        <label for="value">문서에 넣을 값 <span id="length"></span></label>
+        <textarea id="value" rows="2" autocomplete="off"></textarea>
+        <div id="manual"><label>확인 근거<input id="evidence" placeholder="확인한 보충자료나 회의 기록" maxlength="500"></label></div>
+        <label id="reasonLabel">선택·보완 사유<input id="reason" placeholder="어떤 근거로 판단했는지 적어 주세요." maxlength="500"></label>
+        <p id="issue" role="status"></p>
+        <div class="submit"><button id="save">임시 저장</button><button id="confirm" class="primary">확정 후 다음 →</button></div>
+      </section>
+      <section class="source">
+        <div class="row"><h2>원문 대조</h2><select id="source" aria-label="대조할 자료"></select></div>
+        <p id="location"></p>
+        <div id="passages"></div>
+        <div id="citeBox"><div class="actions"><button id="cite" disabled>선택한 원문을 근거로 사용</button></div>
+        <p>한 문단에서 필요한 글자를 드래그하세요.</p></div>
+        <div id="related"></div>
+      </section>
+    </div>
+    <div id="preview" hidden>
+      <div class="paper"><div id="output"></div><div class="foot"><span>항목을 눌러 검토로 돌아가세요.</span><span>구조 미리보기</span></div></div>
+      <p id="warnings"></p>
+      <div class="submit"><button id="edit">검토로 돌아가기</button><button class="primary" id="download">확정본 HWPX 받기 ↓</button></div>
+      <p id="report" role="status"></p>
+      <button id="metadata">근거와 메타정보 받기 · JSON</button>
+      <p>설치형 한글의 줄바꿈과 페이지 배치는 내려받은 문서에서 확인하세요.</p>
+      <div id="afterReview" hidden>
+        <details id="reusePanel">
+          <summary>확정값으로 다른 문서 만들기</summary>
+          <p>같은 사업의 자료와 기준일을 그대로 사용합니다. 바뀐 항목과 새 문구만 검토하세요. 새 작업의 보관 기한은 현재 작업과 같으며 각 작업은 따로 삭제합니다.</p>
+          <label>두 번째 양식<select id="target"></select></label>
+          <div class="actions"><button id="importTarget">양식 HWPX 열기</button>
+          <input type="file" id="targetFile" hidden accept=".hwpx">
+          <a href="./builder.html" target="_blank" rel="noopener">양식 만들기 ↗</a></div>
+          <div id="mapping"></div>
+          <p id="targetHint"></p>
+          <button id="reuse" class="primary">연결을 확인하고 새 작업 열기 →</button>
+        </details>
+        <details id="connection">
+          <summary>외부 MCP에서 같은 문서 받기</summary>
+          <p>연결 파일을 가진 사람은 이 작업의 근거와 확정본을 읽을 수 있습니다. 파일을 채팅이나 Git에 올리지 마세요. 재발급·편집·해제·만료 시 이전 연결은 끊깁니다.</p>
+          <div class="actions"><button id="connect">MCP 연결 파일 받기 ↓</button><button id="revoke" hidden>연결 해제</button>
+          <a href="./models.html#documents" target="_blank" rel="noopener">실행 방법 ↗</a></div>
+          <p id="linkStatus" role="status"></p>
+        </details>
+      </div>
+    </div>
+    <footer class="row"><span id="expiry"></span><button id="refresh">저장한 작업 다시 열기</button></footer>
+  </div>
+</main>
+</body>
+</html>

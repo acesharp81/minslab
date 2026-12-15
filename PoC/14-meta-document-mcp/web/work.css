@@ -1,0 +1,124 @@
+[hidden] {display:none!important}
+.create {background:var(--green);color:white;padding:10px 16px;border-radius:9px}
+.import {margin-top:7px;font-size:13px}
+#customGuide a {display:block;margin-top:12px}
+#document,#output {max-height:52vh;overflow:auto}
+#fields {flex-wrap:wrap}
+#fields button {min-width:min(145px,100%)}
+#metadata {margin-top:12px}
+#afterReview details,#ruleBox {margin-top:14px;border-radius:10px;background:white;border:1px solid var(--line);padding:15px}
+#afterReview summary,#ruleBox summary {font-weight:700;color:var(--green);cursor:pointer;line-height:1.6}
+#ruleBox {background:#f7faf8}
+#ruleEdit,#reuse {margin-top:12px}
+.choice {display:flex;gap:9px;align-items:flex-start;margin:12px 0;font-weight:500;line-height:1.5}
+.choice input {width:17px;height:17px;margin:2px 0;accent-color:var(--green);flex:none}
+.choice small {display:block;margin:0;color:var(--gray)}
+#inputs .row {justify-content:flex-start;align-items:center;flex-wrap:nowrap}
+#inputs label {flex:1}
+#inputs button {flex:none;padding:4px 8px;font-size:13px}
+#origin a {display:inline-block;margin-left:8px}
+#mapping {max-height:340px;overflow:auto;padding:2px 4px}
+#trial {margin:24px auto 0;border-top:1px solid var(--line);padding:16px 0;font-size:13px;color:var(--gray)}
+#trial summary {cursor:pointer;font-weight:650}
+#trial label {margin:0;min-width:130px}
+#value {background:white;color:inherit}
+#passages .quote {display:block}
+#output button {cursor:pointer}
+@media(max-width:500px){#fields button{min-width:86px}}
+main {width:min(1050px,94%)}
+header nav {margin:0}
+h3 {font-size:16px;margin:0}
+button,select {font-size:14px;min-height:36px}
+#steps {display:flex;gap:16px;margin:0 0 22px;padding:0;counter-reset:step}
+#steps li {list-style:none;flex:1;display:flex;align-items:center;gap:9px;padding:0 0 12px;border-bottom:3px solid var(--line);color:#536b64;font-size:15px}
+#steps li:before {counter-increment:step;content:counter(step);font-size:13px;border-radius:100%;background:#e4ece8;min-width:24px;line-height:24px;text-align:center}
+#steps .current {border-color:var(--green);color:var(--green);font-weight:700}
+#steps .current:before {background:var(--green);color:white}
+#notice:not(:empty) {margin:12px 0;padding:10px 14px;border-radius:9px;background:#e1f2eb}
+#notice.error:not(:empty),.tag.warn {background:#fff0df;color:#924411}
+.columns {display:grid;grid-template-columns:1fr 1.1fr;gap:18px;align-items:start}
+section,.guide,form,#preview {border:1px solid var(--line);background:white;border-radius:16px;padding:24px;min-width:0}
+#sourceTitle {margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+#new[hidden]+#sourceTitle {margin:0;padding:0;border:0}
+label {font-size:14px;margin-top:14px}
+select,textarea {max-width:100%;min-width:0}
+label select, textarea {display:block;width:100%;font:inherit;font-weight:400;margin-top:7px;padding:11px;border:1px solid #c6d5cf;border-radius:8px;resize:vertical;line-height:1.6}
+textarea {font-size:15px}
+input[type=file] {font-size:14px}
+.tabs {display:flex;gap:7px;margin:14px 0 0}
+.tabs button {flex:1;background:#f7faf8;color:var(--gray)}
+.tabs [aria-pressed=true], #candidates [aria-pressed=true] {background:#e8f5ef;border-color:var(--green);color:var(--green);font-weight:700}
+.guide,.source,#preview {background:#edf2ef}
+.guide .paper {padding:36px 24px 20px}
+.guide #document {min-height:176px}
+#guideNotes {padding:8px 2px}
+#guideNotes a {display:inline-block;margin-top:14px}
+.tag {font-size:13px;border-radius:6px;background:#dcf2e6;color:#116050;padding:5px 9px;font-weight:600}
+#back,#ai {margin-top:12px}
+#findContext {padding-top:12px;border-top:1px solid var(--line)}
+#findContext p {margin:0;font-size:13px}
+#findContext button,#context {font-weight:650;color:var(--green)}
+.contextPanel {border-top:1px solid #cadcd4;padding-top:16px;margin-top:16px}
+.contextPanel p {font-size:13px}
+#contextResult {color:var(--green)}
+#list {display:flex;flex-wrap:wrap;gap:9px;margin-top:10px}
+.file {display:flex;align-items:center;border-radius:9px;border:1px solid var(--line);overflow:hidden;max-width:100%}
+.file button {border:0;background:transparent;text-align:left;min-width:0;overflow-wrap:anywhere}
+.file button:hover {background:var(--soft)}
+.file .remove {min-width:42px;color:#974020;font-size:12px}
+.sources {padding:16px 22px}
+#ai select {margin-right:8px}
+.bar {margin:22px 0 12px}
+.bar h2 {font-size:20px}
+#fields {margin:14px 0}
+#fields button {display:flex;justify-content:space-between;align-items:center;padding:12px 16px;gap:4px;text-align:left;font-size:16px;background:white}
+#fields button[aria-pressed=true] {background:var(--green);color:white}
+#fields button {flex-wrap:wrap;min-width:0;flex-basis:155px;overflow:hidden;align-content:flex-start}
+#fields .summary-value {display:block;flex-basis:100%;width:100%;font-weight:400;font-size:13px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#fields small {font-size:12px;font-weight:500}
+#fields button:not([aria-pressed=true]) .warn {color:#9f4311}
+#candidates {display:grid;gap:6px;margin:16px 0}
+#candidates button {padding:10px 12px;text-align:left;overflow-wrap:anywhere}
+#candidates small,.file small {display:block;color:var(--gray);font-weight:400;margin-top:5px}
+#length {float:right;font-weight:400}
+#issue {min-height:22px;color:#98431c;font-size:13px}
+#source {max-width:66%}
+#passages {max-height:385px;overflow:auto;margin-top:14px;background:white;border-radius:8px}
+#passages p {color:#283832;line-height:1.85;white-space:pre-wrap;padding:12px 18px;margin:0;font-size:16px;border-bottom:1px solid var(--line)}
+#passages small {display:block;font-size:12px;color:var(--gray)}
+mark {padding:3px 0;background:#ffea9e;color:#333025}
+#related button {margin:9px 4px 0 0}
+.submit {display:flex;gap:9px;margin-top:16px}
+.submit button:not(.primary) {flex:none}
+.submit .primary {margin:0}
+#preview {max-width:740px;margin:0 auto}
+#preview .paper {padding:28px 34px;margin-top:0}
+#output {white-space:pre-wrap;font:17px/2.5 "Noto Serif CJK KR","Batang",serif}
+#output .line:first-child {font-size:1.18em;font-weight:bold;text-align:center;margin-bottom:20px;border-bottom:2px solid #243c36;padding-bottom:12px}
+#output button {font:inherit;line-height:1.5;min-height:24px;color:var(--green);background:var(--soft);border:none;padding:0 3px;max-width:100%;overflow-wrap:anywhere}
+#output button.draft {color:#954408;background:#fff0d6}
+#report {font-weight:650;color:var(--green)}
+#report.error {color:#974020}
+footer {font-size:13px;color:var(--gray);margin-top:18px}
+@media(max-width:760px){
+ .columns {grid-template-columns:100%}
+ #review {gap:12px}
+ #fields button {display:block;font-size:14px;padding:10px;text-align:center}
+ #fields button {flex-basis:90px}
+ #fields small {display:block;margin-top:6px}
+ .guide,.sources,section,#preview,form {padding:16px}
+ .row,header {flex-wrap:wrap}
+ #steps {gap:6px}
+ #steps li {font-size:13px;gap:5px}
+ #preview .paper,.guide .paper {padding:20px 14px 14px}
+ #output {font-size:15px}
+ #source {max-width:60%}
+ .tabs button {font-size:13px;padding:6px}
+ header nav {gap:12px}
+ .bar {gap:6px}
+ #count {font-size:17px}
+}
+@media(max-width:400px){
+ #steps li:before {display:none}
+ .submit .primary {font-size:14px;padding:10px}
+}
