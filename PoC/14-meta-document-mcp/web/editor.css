@@ -1,0 +1,73 @@
+:root { font-family: Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; color:#172c29; background:#f7f9f8; --green:#126454; --soft:#e1f2eb; --gray:#526963; --line:#d9e3df }
+* {box-sizing:border-box}
+body,p,h1,h2 {margin:0}
+body {word-break:keep-all;overflow-wrap:anywhere;letter-spacing:-.025em;font-size:14px}
+main {width:min(1060px,93%);margin:auto;padding:32px 0}
+a {color:var(--green);text-decoration:none;font-weight:650}
+a:hover {text-decoration:underline}
+header,.brand,.row,.foot,.actions,nav,.primary {display:flex;align-items:center;gap:10px}
+header,.row,.foot {justify-content:space-between}
+header {padding-bottom:20px;border-bottom:1px solid var(--line)}
+.brand {font-weight:750;font-size:18px}
+.brand span {color:var(--gray);border-left:1px solid var(--line);padding-left:10px;font-size:13px;font-weight:500}
+.intro {margin:28px 0 20px}
+h1 {font-size:clamp(24px,3.8vw,34px);letter-spacing:-.05em}
+h2 {font-size:17px}
+p {color:var(--gray);line-height:1.6;margin-top:6px}
+.workspace {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(275px,1fr);gap:18px}
+.preview,form,aside {border:1px solid var(--line);border-radius:18px;padding:22px;background:white;min-width:0}
+.preview {background:#edf2ef}
+button,input,select {font:inherit;letter-spacing:inherit;color:inherit}
+button,select {border:1px solid var(--line);padding:8px 11px;border-radius:8px;background:white;font-size:13px;cursor:pointer}
+button:disabled {opacity:.52;cursor:default}
+button:enabled:hover,select:hover {border-color:var(--green)}
+:focus-visible {outline:3px solid #4098c8;outline-offset:3px}
+.switch {display:flex;background:#dce7e2;border-radius:10px;padding:3px}
+.switch button {border:0;color:#536660;background:none}
+.switch button[aria-pressed=true] {background:white;font-weight:700;color:var(--green);box-shadow:0 1px 4px #193f3320}
+.paper {border-radius:6px;border:1px solid var(--line);background:white;box-shadow:0 4px 12px #153e2f09;margin:18px 0;padding:26px 22px 16px}
+#document {font-family:"Noto Serif CJK KR","Batang",serif;color:#162624;font-size:16px;line-height:2;white-space:pre-wrap;min-height:143px;overflow-wrap:anywhere}
+#document .line:first-child {font-size:1.35em;text-align:center;font-weight:750;margin:0 0 20px;border-bottom:2px solid #1b3933;padding-bottom:10px}
+#document .line {margin:6px 0}
+.slot {background:var(--soft);color:#095743;box-shadow:0 0 0 2px var(--soft);border-radius:3px}
+.slot.focused {background:#ffedbc;box-shadow:0 0 0 2px #ffedbc;color:#754300}
+#document ::selection {background:#ffda7a;color:#392900}
+.foot {border-top:1px solid var(--line);padding-top:12px;margin-top:18px;font-size:12px;color:var(--gray)}
+.selection p {font-size:13px;min-height:21px}
+.actions {flex-wrap:wrap;gap:6px;margin-top:10px}
+form {display:flex;flex-direction:column}
+#reset {color:var(--green);border:0;padding:4px}
+label {display:block;font-weight:650;margin-top:17px}
+label small {color:var(--green);font-weight:500;margin-left:8px}
+input {display:block;margin-top:7px;padding:11px 12px;border:1px solid #c6d5cf;border-radius:8px;width:100%;font-size:15px;font-weight:400}
+.hint,#status {font-size:13px}
+.hint {margin:16px 0}
+.primary {margin-top:auto;width:100%;justify-content:center;background:var(--green);border:none;color:white;font-weight:700;font-size:15px;padding:13px}
+.primary:enabled:hover {background:#0d5345}
+#status:empty {display:none}
+#status {color:var(--green)}
+.error, #status.error {color:#a14117}
+aside {margin-top:18px}
+aside p,nav,.kit {font-size:13px}
+nav {gap:18px;flex-wrap:wrap;margin-top:14px}
+@media(max-width:850px) {
+  main {width:95%;padding:16px 0}
+  .workspace {gap:12px;grid-template-columns:minmax(0,1.55fr) minmax(232px,1fr)}
+  .intro {margin:18px 0}
+  .preview,form,aside {padding:14px}
+  .paper {padding:20px 14px 14px}
+  #document {font-size:14px}
+  header {padding-bottom:12px}
+}
+@media(max-width:650px) {
+  .workspace {grid-template-columns:100%}
+  .brand {font-size:16px}
+  .brand span {display:none}
+  .intro {padding:0 4px}
+  .row {flex-wrap:wrap}
+  .actions {gap:5px}
+  button,select {padding:8px}
+  #document {min-height:100px}
+  input {font-size:16px}
+  nav {gap:10px}
+}

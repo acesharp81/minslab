@@ -15,9 +15,10 @@
 | 10 | [HOME](10-home/README.md) | 정부 정책과 서울·경기 사업 후보 수집·검토·현황 조회 | 독립 FastAPI + PostgreSQL/PostGIS + 루트 reverse proxy |
 | 11 | [췤미!](11-image-inspection/README.md) | 이미지 검사·OCR | 독립 API + SQLite |
 | 12 | [책자리](12-epub-reader/README.md) | EPUB·PDF·Markdown 읽기·로컬 서재·책갈피 | 정적 HTML/JS + 브라우저 IndexedDB |
+| 14 | [메타문서MCP](14-meta-document-mcp/README.md) | HWPX 양식 제작·메타정보 추출·확정값 재사용·MCP 문서 생성 | 독립 ASGI + 명령행 실행기 + 로컬 stdio MCP |
 
 
-현재 1·2·4·6·11번은 PoC, 7·8·10·12번은 포트폴리오입니다. 3·5·9번은 삭제했습니다. 4번은 코드·파이프라인·테이블 구조를 보존하고 데이터·백업만 초기화한 중지 상태입니다. 8번은 수집이 비활성화되어 있습니다.
+현재 1·2·4·6·11·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 3·5·9번은 삭제했습니다. 4번은 코드·파이프라인·테이블 구조를 보존하고 데이터·백업만 초기화한 중지 상태입니다. 8번은 수집이 비활성화되어 있습니다.
 
 포트폴리오로 전환할 때 폴더를 옮기거나 번호를 다시 부여하지 않습니다. `menu_group`만 `portfolio`로 변경하고 기존 `display_no`, `id`, URL을 유지합니다.
 
@@ -77,6 +78,9 @@ PoC는 폴더 하나만으로 기능·설정·운영·테스트를 이해하고 
 /poc/home/*
   └─ PoC 10 HOME 독립 FastAPI 서비스(기본 localhost:18100) reverse proxy
 
+/meta, /poc/meta
+  └─ /poc/meta/builder.html에서 양식 만들기, /poc/meta/에서 근거 검토와 문서 생성, /poc/meta/fill.html에서 수동 시험 제공
+
 /api/poc/*
   └─ 서버 비밀값, 외부 API, 관리자 권한, LLM 호출 경계
 ```
@@ -98,6 +102,7 @@ PoC 02의 React 소스는 개발·빌드 시에만 Node를 사용합니다. 운�
 | Field Inspection | `VITE_FIELD_INSPECTION_SUPABASE_URL`, `VITE_FIELD_INSPECTION_SUPABASE_PUBLISHABLE_KEY` |
 | AI Work Hub (`aiworks` 호환 식별자) | `AIWORKS_STORE_SIGNING_SECRET`, `AIWORKS_APPROVAL_SECRET`, `AIWORKS_SOLAR_LIVE`, `AIWORKS_LOCAL_MCP_LIVE`, `AIWORKS_RHWP_*` |
 | 국회 PoC 프록시 | `NATIONAL_ASSEMBLY_UPSTREAM` |
+| 메타문서MCP | `OPENAI_API_KEY` 또는 `OpenAI_API_KEY`, `USAGE_GATEWAY_URL`, `USAGE_METER_TOKEN` |
 
 Vite의 `VITE_*` 값과 Supabase publishable key는 브라우저 공개값입니다. service-role과 LLM API key는 어떤 경우에도 브라우저 번들에 넣지 않습니다.
 

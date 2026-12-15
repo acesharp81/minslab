@@ -48,8 +48,9 @@ MinsLab은 Python ASGI 애플리케이션을 중심으로 로컬·원격 AI 채�
 | Portfolio 10 | HOME · 주택정책의 실행·모니터링 | `/poc/home` · `/home` | [PoC/10-home](PoC/10-home/README.md) |
 | PoC 11 | 췤미! 이미지 검사 | `/poc?project=image-inspection` | [PoC/11-image-inspection](PoC/11-image-inspection/README.md) |
 | Portfolio 12 | 책자리 · EPUB · PDF · Markdown 리더 | `/portfolio?project=epub-reader` · `/epub` | [PoC/12-epub-reader](PoC/12-epub-reader/README.md) |
+| PoC 14 | 메타문서MCP | [`/poc/meta`](https://minslab.kr/poc/meta) · [`/meta`](https://minslab.kr/meta) | [PoC/14-meta-document-mcp](PoC/14-meta-document-mcp/README.md) |
 
-현재 1·2·4·6·11번은 PoC, 7·8·10·12번은 포트폴리오입니다. 최초 번호·폴더·서비스 URL은 유지합니다. 3·5·9번과 이전 포트폴리오 4개는 삭제했습니다. 4번은 코드·파이프라인·DB 스키마를 보존하고 데이터·백업만 비운 중지 상태입니다. 8번의 신규 수집은 설정에서 비활성화되어 있습니다.
+현재 1·2·4·6·11·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 최초 번호·폴더·서비스 URL은 유지합니다. 3·5·9번과 이전 포트폴리오 4개는 삭제했습니다. 4번은 코드·파이프라인·DB 스키마를 보존하고 데이터·백업만 비운 중지 상태입니다. 8번의 신규 수집은 설정에서 비활성화되어 있습니다.
 
 포트폴리오 등록 규칙은 [projects/README.md](projects/README.md), PoC 등록·배포 규칙은 [PoC/README.md](PoC/README.md)에 정리되어 있습니다.
 

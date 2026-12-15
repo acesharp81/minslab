@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>메타문서MCP · 이음</title>
+  <link rel="stylesheet" href="./editor.css">
+  <script src="./editor.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#126454"/>
+        <path d="M12 12v18h14M16 8h9l5 5v13H16zM25 8v6h5M20 18h6m-6 4h4" stroke="white" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+      </svg> 메타문서MCP <span>이음 · PoC 14</span>
+    </div>
+    <nav><a href="./">문서 만들기</a><a href="./models.html">모델과 MCP ↗</a></nav>
+  </header>
+  <section class="intro">
+    <h1>HWPX 서식 채우기</h1>
+    <p>예제 서식에 들어갈 값을 한 번씩 입력하세요. 같은 변수는 여러 곳에 함께 반영됩니다.</p>
+  </section>
+  <div class="workspace">
+    <section class="preview" aria-label="문서 구조 미리보기">
+      <div class="row">
+        <div class="switch">
+          <button type="button" id="template" aria-pressed="true">서식</button>
+          <button type="button" id="result" aria-pressed="false">결과 미리보기</button>
+        </div>
+        <select id="version" aria-label="예제 서식 버전">
+          <option value="1">원본 v1</option><option value="2">수정안 v2</option>
+        </select>
+      </div>
+      <div class="paper">
+        <div id="document" aria-live="polite">예제 서식을 여는 중입니다.</div>
+        <div class="foot"><span id="count"></span><span>구조 미리보기</span></div>
+      </div>
+      <div class="selection">
+        <strong>문단 위치 저장</strong>
+        <p id="location" role="status">서식의 한 문단에서 글자를 드래그하세요.</p>
+        <div class="actions">
+          <button id="save" disabled>선택 저장</button>
+          <button id="restore" disabled>저장 위치 찾기</button>
+          <button id="clear" disabled>지우기</button>
+        </div>
+      </div>
+    </section>
+    <form id="form">
+      <div class="row"><h2>입력값</h2><button type="button" id="reset">예제값 복원</button></div>
+      <div id="fields"></div>
+      <p class="hint">시험용 값만 입력하세요. 생성 시 이 서버에서 처리하며 입력값을 저장하거나 AI로 보내지 않습니다.</p>
+      <button id="download" class="primary" disabled>
+        <svg width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        시험본 HWPX 받기
+      </button>
+      <p role="status" id="status"></p>
+    </form>
+  </div>
+  <aside>
+    <div class="row"><h2>한글에서 직접 확인하기</h2><a class="kit" href="./demo/verification.zip" download>검증 파일 모음 ↓</a></div>
+    <p>합성 예제입니다. 실제 한글에서의 편집, 줄바꿈과 페이지 배치는 아직 검증하지 않았습니다.</p>
+    <nav>
+      <a href="./demo/A-template.hwpx" download>A · 원본 서식 ↓</a>
+      <a href="./demo/B-source.hwpx" download>B · 업무자료 ↓</a>
+      <a href="./demo/C-result.hwpx" download>C · 예제 결과 ↓</a>
+    </nav>
+  </aside>
+</main>
+</body>
+</html>

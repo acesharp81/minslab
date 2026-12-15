@@ -84,7 +84,9 @@ IMAGE_INSPECTION_BASE_PATH = "/poc/image-inspection"
 IMAGE_INSPECTION_UPSTREAM = env_first("POC11_UPSTREAM", default="http://127.0.0.1:18110").rstrip("/")
 EPUB_READER_BASE_PATH = "/poc/epub-reader"
 EPUB_READER_WEB = Path(__file__).parent / "PoC" / "12-epub-reader" / "web"
+META_BASE_PATH = "/poc/meta"
 POC_SHORTCUT_REDIRECTS = {
+    "/meta": f"{META_BASE_PATH}/",
     "/epub": f"{EPUB_READER_BASE_PATH}/",
     "/imgscan": f"{IMAGE_INSPECTION_BASE_PATH}/",
     "/press": "/poc/master-press/",
@@ -1936,6 +1938,7 @@ async def app(scope, receive, send):
     """Uvicorn에서 사용하는 최소 ASGI 애플리케이션."""
     if scope["type"] == "lifespan":
         metrics_task = None
+        meta_cleanup_task = None
         master_press_tasks = []
         owns_master_press_worker_lock = False
         while True:
@@ -1948,6 +1951,8 @@ async def app(scope, receive, send):
                 except (OSError, ValueError, RuntimeError) as error:
                     print(f"Initial system metrics collection failed: {error}", file=sys.stderr)
                 metrics_task = asyncio.create_task(collect_system_metrics())
+                meta_web = importlib.import_module("PoC.14-meta-document-mcp.meta_mcp.web")
+                meta_cleanup_task = asyncio.create_task(meta_web.housekeeping())
                 if not master_press_is_paused():
                     master_press_tasks.append(asyncio.create_task(warm_master_press_read_caches()))
                 if MASTER_PRESS_BACKGROUND_ENABLED and not master_press_is_paused():
@@ -1956,6 +1961,9 @@ async def app(scope, receive, send):
                     print("Master Press background workers disabled (set MASTER_PRESS_BACKGROUND_ENABLED=1 to enable).", file=sys.stderr)
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
+                if meta_cleanup_task is not None:
+                    meta_cleanup_task.cancel()
+                    await asyncio.gather(meta_cleanup_task, return_exceptions=True)
                 if metrics_task is not None:
                     metrics_task.cancel()
                     try:
@@ -2018,6 +2026,8 @@ async def app(scope, receive, send):
 
     shortcut_path = path.rstrip("/") or "/"
     shortcut_target = POC_SHORTCUT_REDIRECTS.get(shortcut_path)
+    if path == META_BASE_PATH:
+        shortcut_target = f"{META_BASE_PATH}/"
     if shortcut_target:
         if method not in {"GET", "HEAD"}:
             body = b'{"detail":"method not allowed"}'
@@ -2037,6 +2047,13 @@ async def app(scope, receive, send):
         ]
         await send({"type": "http.response.start", "status": 307, "headers": headers})
         await send({"type": "http.response.body", "body": b""})
+        return
+
+    if path.startswith(f"{META_BASE_PATH}/"):
+        meta_web = importlib.import_module("PoC.14-meta-document-mcp.meta_mcp.web")
+        subpath = path[len(META_BASE_PATH):]
+        admin = admin_session(scope) if subpath in ("/api/work/catalog", "/api/work/assist", "/api/forms/assist") else None
+        await meta_web.app({**scope, "path": subpath}, receive, send, admin=admin)
         return
 
     if path == EPUB_READER_BASE_PATH or path.startswith(f"{EPUB_READER_BASE_PATH}/"):
