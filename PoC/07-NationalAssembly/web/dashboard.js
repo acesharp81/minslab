@@ -793,7 +793,18 @@ async function initializeDashboard() {
   ]);
 }
 
-initializeDashboard();
+// Keep the previous panels usable when explicitly shown. They share no initial
+// requests with the live report or the current insights panel.
+let dashboardStarted = false;
+function initializeVisibleDashboard() {
+  if (dashboardStarted || !document.querySelector(
+    '[data-workspace-panel="assembly"]:not([hidden]), [data-workspace-panel="cabinet"]:not([hidden])'
+  )) return;
+  dashboardStarted = true;
+  initializeDashboard();
+}
+document.addEventListener("workspace-tab-change", initializeVisibleDashboard);
+initializeVisibleDashboard();
 document.querySelector("#refreshButton")?.addEventListener("click", initializeDashboard);
 
 dashboard.executiveFilterForm.addEventListener("submit", (event) => {

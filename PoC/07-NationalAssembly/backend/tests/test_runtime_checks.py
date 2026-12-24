@@ -29,6 +29,16 @@ class RuntimeChecks(unittest.TestCase):
                 runtime.command(['sh', '-c', 'echo rejected'])
             run.assert_not_called()
 
+    def test_schedule_freshness_uses_publication_not_item_count(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "snapshot.json"
+            self.assertFalse(runtime.schedule_freshness(path, now)["ok"])
+            path.write_text(json.dumps({"generated_at": now.isoformat(), "count": 0}))
+            self.assertTrue(runtime.schedule_freshness(path, now)["ok"])
+            self.assertFalse(runtime.schedule_freshness(path, now + timedelta(minutes=31))["ok"])
+
     def test_original_outage_is_detected_without_mutation(self):
         for row in [db(policy='no'), db(state='exited')]:
             calls = []
@@ -81,14 +91,29 @@ class RuntimeChecks(unittest.TestCase):
             self.assertFalse(runtime.check_url('https://example.test/')['ok'])
         class Response(io.BytesIO):
             status_code = 502
-            raw = property(lambda self: self)
+            def iter_content(self, chunk_size):
+                yield self.read(chunk_size)
         with patch.object(runtime.requests, 'get', return_value=Response(b'Bad Gateway')):
             self.assertFalse(runtime.check_url('https://example.test/')['ok'])
         class HealthyHTTP(io.BytesIO):
             status_code = 200
-            raw = property(lambda self: self)
+            def iter_content(self, chunk_size):
+                yield self.read(chunk_size)
         with patch.object(runtime.requests, 'get', return_value=HealthyHTTP(b'{"status":"failed"}')):
             self.assertFalse(runtime.check_url('https://example.test/api/health')['ok'])
+
+    def test_compressed_broadcast_response_and_bound(self):
+        import gzip
+        from requests import Response
+        from urllib3.response import HTTPResponse
+        for body, ok in [(b'{"items":[]}', True), (b'{}', False),
+                         (b'{"items":[]}' + b' ' * 100001, False)]:
+            response = Response()
+            response.status_code = 200
+            response.raw = HTTPResponse(body=io.BytesIO(gzip.compress(body)),
+                                        headers={"Content-Encoding": "gzip"}, preload_content=False)
+            with patch.object(runtime.requests, 'get', return_value=response):
+                self.assertEqual(runtime.check_url('https://example.test/api/live/broadcasts?limit=1')['ok'], ok)
 
     @unittest.skipUnless(os.geteuid() == 0, 'deployment scripts require root; fake tools prevent all Docker access')
     def test_failed_preflight_never_stops_existing_services(self):

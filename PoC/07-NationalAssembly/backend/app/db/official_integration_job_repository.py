@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from ..domain.scope import NATIONAL_ASSEMBLY_BODIES, TARGET_COMMITTEES
@@ -140,18 +141,24 @@ class OfficialIntegrationJobRepository:
             (job_id,),
         )
 
-    def retry(self, job_id: Any, error: str) -> None:
+    def retry(self, job_id: Any, error: str, *, stability_window: timedelta | None = None) -> None:
         self.connection.execute(
             """
             UPDATE meeting_official_integration_jobs
             SET status = 'RETRY_WAIT', last_error = %s,
-                next_attempt_at = now() + make_interval(
+                next_attempt_at = COALESCE((
+                    SELECT COALESCE(v.retrieved_at, d.retrieved_at) + %s::interval
+                    FROM official_transcript_documents d
+                    JOIN source_document_versions v ON v.id=d.source_document_version_id
+                    WHERE d.id=meeting_official_integration_jobs.official_document_id
+                      AND d.publication_stage='TEMPORARY'
+                ), now() + make_interval(
                     secs => LEAST(3600, 30 * (2 ^ LEAST(attempt_count, 7)))
-                ),
+                )),
                 lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
             WHERE id = %s
             """,
-            (error[:160], job_id),
+            (error[:160], stability_window, job_id),
         )
 
     def latest(self, broadcast_id: Any) -> dict[str, Any] | None:

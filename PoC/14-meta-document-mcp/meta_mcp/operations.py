@@ -48,14 +48,33 @@ def check(job, tool, args):
 def candidates(job, key, refs):
     rule = expressions.current(job, key)
     if not rule:
-        return {"id": key, "status": status(job, key), "candidates": matches_for(job, key)}
+        subset = {
+            **job,
+            "facts": [f for f in job["facts"] if f["source"] in refs],
+            "notices": {key: [n for n in job.get("notices", {}).get(key, []) if n["source"] in refs]},
+        }
+        return {
+            "id": key,
+            "status": status(subset, key),
+            "candidates": matches_for(subset, key),
+            "notices": subset["notices"][key],
+        }
     # A summary is an expression. Only return the selected source citations, never the full draft.
-    inputs = job["origin"]["inputs"]
-    evidence = [inputs[k]["fact"] for k in rule["inputs"]]
-    matched = [fact for fact in evidence if fact and fact["source"] in refs]
+    inputs = expressions.resolved_inputs(job)
+    matched = []
+    for source in rule["inputs"]:
+        item = inputs[source]
+        fact = item["fact"]
+        if (
+            not item.get("pending")
+            and fact
+            and fact["source"] in refs
+            and fact["quote"] == item["value"]
+        ):
+            matched.append(fact)
     return {
         "id": key,
-        "status": "candidate" if len(matched) == len(evidence) else "missing",
+        "status": "candidate" if len(matched) == len(rule["inputs"]) else "missing",
         "candidates": [],
         "expression_version": rule["version"],
         "input_facts": matched,
@@ -73,10 +92,9 @@ def query(job, tool, args):
         }
     if tool == "metadata_extract":
         # Registration has already indexed exact quotes. Filter before classifying conflicts.
-        subset = {**job, "facts": [f for f in job["facts"] if f["source"] in args["source_refs"]]}
         return {
             "ok": True,
-            "fields": [candidates(subset, key, args["source_refs"]) for key in args["field_ids"]],
+            "fields": [candidates(job, key, args["source_refs"]) for key in args["field_ids"]],
         }
     if tool == "metadata_validate":
         review.authorize(job, args["template_id"], args["version"], args["snapshot_id"])

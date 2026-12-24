@@ -6,6 +6,7 @@ from app.engine import checklist_batches
 from app.rules import STEPS
 BATCHES=len(checklist_batches(list(STEPS),STEPS))
 from app.config import Settings
+from app.daily_access import today_password
 from app.main import create_app
 from fastapi.testclient import TestClient
 
@@ -35,9 +36,9 @@ def test_inventory_rejects_duplicate_but_preserves_observation_with_invalid_cell
 
 
 def test_bounded_visual_recheck_and_analysis_only_reuse(tmp_path):
-    s=Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'test','EXTERNAL_API_ENABLED':'true','PIXEL_TEXT_ENABLED':'false','OPENAI_API_KEY':'test','UPSTAGE_API_KEY':'test'})
+    s=Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'true','PIXEL_TEXT_ENABLED':'false','OPENAI_API_KEY':'test','UPSTAGE_API_KEY':'test'})
     with TestClient(create_app(s)) as c:
-        c.post('/api/login',json={'role':'admin','password':'test'})
+        c.post('/api/login',json={'role':'admin','password':today_password(c.app.state.settings,'admin')})
         calls=[];policies=[]
         for parent in ['H-07','D-03']:
             ref=c.post('/api/references',json={'name':'테스트 '+parent,'kind':'culture','issuer':'테스트','official_url':'https://example.org/ref','content':'부모 항목에 한정한 기준 설명','parent_ids':[parent],'version':'test'}).json()
@@ -190,9 +191,9 @@ def test_readable_but_degraded_text_survives_inventory_and_analysis():
 def test_vision_failure_retry_is_bounded_and_attributed(tmp_path,monkeypatch,recover,status,expected_calls):
     from app.providers import ProviderError
     monkeypatch.setattr('app.engine.time.sleep',lambda seconds:None)
-    s=Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'test','EXTERNAL_API_ENABLED':'true','PIXEL_TEXT_ENABLED':'false','OPENAI_API_KEY':'test','OCR_ENABLED':'false'})
+    s=Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'true','PIXEL_TEXT_ENABLED':'false','OPENAI_API_KEY':'test','OCR_ENABLED':'false'})
     with TestClient(create_app(s)) as c:
-        c.post('/api/login',json={'role':'admin','password':'test'})
+        c.post('/api/login',json={'role':'admin','password':today_password(c.app.state.settings,'admin')})
         calls=[]
         def fake(model,prompt,images=(),workload='image-inspection'):
             calls.append(workload)

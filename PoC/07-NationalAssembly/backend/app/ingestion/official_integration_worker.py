@@ -83,6 +83,12 @@ def temporary_document_stable(
     return current - first_seen_at >= TEMPORARY_STABILITY_WINDOW
 
 
+def comparison_reusable(record: dict[str, Any]) -> bool:
+    metadata = record.get("usage_metadata") or {}
+    return (metadata.get("comparison_mode") != "SOURCE_ONLY_TIMEOUT"
+            and metadata.get("reuse_reason") != "TEMPORARY_UPDATE_DEFERRED")
+
+
 def cached_ready_status(
     cached: dict[str, Any] | None, *, temporary_stable: bool, force: bool,
 ) -> str | None:
@@ -125,11 +131,6 @@ def generate_one(
             brief_record["brief_id"], document["document_id"], INTEGRATION_VERSION,
         )
         temporary_stable = temporary_document_stable(document)
-        cached_deferred = bool(
-            cached
-            and cached.get("usage_metadata", {}).get("reuse_reason")
-            == "TEMPORARY_UPDATE_DEFERRED"
-        )
         cached_status = cached_ready_status(
             cached, temporary_stable=temporary_stable, force=force,
         )
@@ -148,7 +149,10 @@ def generate_one(
             [{**item, "broadcast_id": broadcast_id} for item in snapshot["segments"]],
             overrides,
         )
-        official_rows = list(material.get("utterances") or [])
+        from ..services.publication_identity import continuation_rows
+        official_rows = continuation_rows(
+            connection, broadcast_id, document["document_id"], list(material.get("utterances") or []),
+        )
         reviewed_decisions = repository.reviewed_speaker_decisions(
             brief_record["brief_id"], document["document_id"],
         )
@@ -171,19 +175,14 @@ def generate_one(
         reusable = repository.latest_for_brief(
             brief_record["brief_id"],
         ) if not force else None
-        if reusable and (reusable.get('usage_metadata') or {}).get('comparison_mode') == 'SOURCE_ONLY_TIMEOUT':
-            reusable = None  # No accepted model comparison exists to reuse.
+        # A deferred or timed-out result is never a reviewed comparison, including
+        # when a newer publication has the same text as a temporary document.
+        if reusable and not comparison_reusable(reusable):
+            reusable = None
         same_semantic_content = bool(
             reusable
             and reusable.get("usage_metadata", {}).get("official_semantic_hash")
             == semantic_hash
-        )
-        deferred_analysis_due = bool(
-            reusable
-            and reusable.get("official_document_id") == document["document_id"]
-            and reusable.get("usage_metadata", {}).get("reuse_reason")
-            == "TEMPORARY_UPDATE_DEFERRED"
-            and temporary_stable
         )
         reuse_temporary = bool(
             reusable
@@ -250,7 +249,7 @@ def generate_one(
                 "reuse_reason": usage_metadata["reuse_reason"],
             }
         if reusable and reusable.get("status") == "READY" and (
-            (same_semantic_content and not deferred_analysis_due)
+            same_semantic_content
             or reuse_temporary
         ):
             identifier_map = repository.official_utterance_id_map(
@@ -288,7 +287,7 @@ def generate_one(
             )
             return {
                 "broadcast_id": str(broadcast_id),
-                "status": "REUSED",
+                "status": "REUSED" if same_semantic_content else "DEFERRED",
                 "changes": len(saved.get("changes") or []),
                 "matched_segments": speaker_stats["matched_segments"],
                 "api_requests": 0,
@@ -485,6 +484,7 @@ def process_available(
                             else "OFFICIAL_COMPARISON_PENDING" if result.get('status') == 'RETRY_WAIT'
                             else "LLM_REQUIRED"
                         ),
+                        stability_window=TEMPORARY_STABILITY_WINDOW if result.get("status") == "DEFERRED" else None,
                     )
             else:
                 with connect(settings.database_url) as connection:

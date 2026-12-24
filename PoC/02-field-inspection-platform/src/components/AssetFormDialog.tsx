@@ -79,16 +79,12 @@ export function AssetFormDialog({ open, initial, onClose, onSaved }: Props) {
     }
   };
 
-  const save = () => {
+  const save = async () => {
     if (!name.trim() || !address.trim()) return;
-    if (initial?.assetId) {
-      store.updateAsset(initial.assetId, { name: name.trim(), category, address: address.trim(), addressDetail: detail.trim(), sido });
-      const a = store.get().assets.find((x) => x.assetId === initial.assetId)!;
-      onSaved(a);
-    } else {
-      const a = store.addAsset({ name: name.trim(), category, address: address.trim(), addressDetail: detail.trim(), sido });
-      onSaved(a);
-    }
+    const values = { name: name.trim(), category, address: address.trim(), addressDetail: detail.trim(), sido };
+    const saved = await (initial?.assetId ? store.updateAsset(initial.assetId, values) : store.addAsset(values));
+    if (!saved) return;
+    onSaved(saved);
     onClose();
   };
 

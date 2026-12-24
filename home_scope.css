@@ -1,0 +1,31 @@
+.scope-group{min-width:0;border:0;border-bottom:1px solid #cfcdc3;margin:5px 0 19px;padding:0 0 16px;color:#171916}
+.scope-group legend{width:100%;padding:0;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:5px;font-size:14px;font-weight:800}
+#scopeCount{font-size:11px;color:#6045d4;font-weight:700}
+.scope-options{max-height:clamp(138px,28vh,320px);overflow:auto;overscroll-behavior:contain}
+.scope-group label{display:flex;align-items:center;gap:9px;padding:10px 9px;min-height:40px;cursor:pointer;font-size:13px;font-weight:600;line-height:1.5;border:1px solid transparent;border-radius:10px;overflow-wrap:anywhere}
+.scope-group label:hover{background:#f7f5ed}
+.scope-group label:has(:checked){color:#4229b7;background:#f4f1ff;border-color:#d7ceff}
+.scope-group:disabled label{cursor:default;opacity:.75}
+.scope-group input{width:16px;height:16px;flex:none;accent-color:#6545da;margin:0;cursor:inherit}
+.scope-group label small{margin-left:auto;color:#666960;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+.scope-group .scope-all{font-size:12px;color:#5a5d53;padding-block:7px}
+.scope-options label{margin-top:4px;background:#fffdf6;border-color:#d8d6cb}
+#scopeNote,#scopeResult{margin:10px 0 0;font-size:11px;line-height:1.55;color:#60655b;overflow-wrap:anywhere}
+#scopeResult{margin:-6px 0 12px;color:#5941bc}
+#scopeRetry{background:none;color:#5540bb;border:0;text-decoration:underline;padding:6px 0;cursor:pointer}
+#scopeOpen{display:none}
+#scopeDialog{background:#ebe9e0;border:none;border-radius:18px;width:min(410px,94vw);max-height:85dvh;color:#171916;padding:0 18px 16px;overscroll-behavior:contain}
+#scopeDialog::backdrop{background:#15171270}
+.scope-dialog-head{display:flex;justify-content:space-between;align-items:center;padding:14px 0 12px;position:sticky;top:0;background:#ebe9e0;z-index:1;font-size:13px}
+.scope-dialog-head button,#scopeOpen{cursor:pointer;border-radius:10px;border:1px solid #c9c7bd;background:#fffdf6;color:#171916;padding:9px 12px;font-size:12px;font-weight:700;white-space:nowrap}
+#scopeOpen.active,.scope-dialog-head button{color:#fff;background:#6045d4;border-color:#6045d4}
+body:has(#scopeDialog[open]){overflow:hidden}
+#referenceArea .source-empty{margin-top:26px}
+#referenceArea .source-type{font:600 11px/1.45 sans-serif;overflow-wrap:anywhere}
+#referenceArea .source-card{color:inherit;overflow-wrap:anywhere}
+#referenceArea .source-card small{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.5;color:#65685f}
+.report-links{border-top:1px solid #dad8ce;margin:14px 0 6px;padding:12px 0 0;display:grid;gap:5px;line-height:1.55;font-size:12px;overflow-wrap:anywhere}
+.report-links strong{color:#585e53}
+.report-links a{color:#563cc5;text-decoration:none}
+.report-links a:hover{text-decoration:underline}
+@media(max-width:960px){#scopeOpen{display:block;flex:none;min-height:39px}.chat-toolbar{gap:8px}.chat-toolbar .model-wrap{min-width:0}.chat-toolbar .model-select{min-width:0;max-width:100%}.scope-group label{min-height:44px}}

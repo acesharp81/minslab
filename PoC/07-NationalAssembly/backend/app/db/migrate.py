@@ -12,6 +12,13 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 def apply_migrations(database_url: str) -> list[str]:
     applied: list[str] = []
     with connect(database_url) as connection:
+        # Restricted services verify their schema without attempting any DDL.
+        if connection.execute("SELECT current_user LIKE 'poc07_runtime_%'").fetchone()[0]:
+            installed = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
+            missing = [path.stem for path in MIGRATIONS_DIR.glob("*.sql") if path.stem not in installed]
+            if missing:
+                raise RuntimeError("Administrator migrations required before deployment: " + ", ".join(sorted(missing)))
+            return []
         connection.execute(
             "CREATE TABLE IF NOT EXISTS schema_migrations "
             "(version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())"

@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from hwpx import HwpxDocument
 
 from .document import inspect_template, render
-from .package import HP, PREVIEW_TEXT, pack, serialize, unpack, xml
+from .package import HP, PREVIEW_TEXT, mark_output, pack, serialize, unpack, xml
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "phase1.json"
 
@@ -59,7 +59,9 @@ def kit():
     lines = data["template"].copy()
     for key, value in data["original"].items():
         lines = [line.replace("{" + key + "}", value) for line in lines]
-    files["original.hwpx"] = fixture(lines)
+    reference = unpack(fixture(lines))
+    mark_output(reference)
+    files["original.hwpx"] = pack(reference)
     files["reviewed.json"] = json.dumps(
         {"sha256": info["sha256"], "values": data["values"]}, ensure_ascii=False, indent=2
     ).encode()

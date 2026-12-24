@@ -61,3 +61,21 @@ def test_public_routes_serialize_uuid_and_keep_cache_keys_separate():
             assert response.headers['cache-control'] == 'no-store'
         assert build.call_count == 2
         assert client.get(f'/api/live/broadcasts/{one}/brief').json() == {'broadcast_id': str(one)}
+
+
+def test_public_committee_results_do_not_cross_limits_or_committees():
+    import json
+    from unittest.mock import patch, MagicMock
+    from app import main
+    repo = MagicMock()
+    repo.list_target_meetings.side_effect = lambda limit: [{"limit": limit}]
+    repo.policy_flow.side_effect = lambda committee: {"committee": committee}
+    with patch.object(main, "_public_responses", PublicResponseCache()), \
+         patch.object(main, "get_settings", return_value=MagicMock(database_url="dummy")), \
+         patch.object(main, "connect"), patch.object(main, "CommitteeRepository", return_value=repo):
+        for size in (5, 10, 5):
+            assert json.loads(main.target_committee_meetings(size).body)["items"] == [{"limit":size}]
+        for committee in ("예산결산특별위원회", None, "예산결산특별위원회"):
+            assert json.loads(main.committee_policy_flow(committee).body)["committee"] == committee
+        assert repo.list_target_meetings.call_count == 2
+        assert repo.policy_flow.call_count == 2

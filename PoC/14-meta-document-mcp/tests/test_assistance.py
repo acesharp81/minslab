@@ -100,6 +100,11 @@ class TestApprovals(unittest.TestCase):
         child = reuse.derive(parent, parent["snapshot"]["id"], None, ["name", "place"])
         with self.assertRaises(DocumentError):
             assistance.prepare("summary", {}, child)
+        child = reuse.derive(parent, parent["snapshot"]["id"], None, ["name"])
+        key = next(k for k, src in child["origin"]["mapping"].items() if src == "name")
+        confirm(child, key, manual("직접 보완한 합성 행사명"))
+        with self.assertRaises(DocumentError):
+            assistance.prepare("summary", {}, child)
         self.model.assert_not_called()
 
     def test_missing_quote_and_summary_preserve_drafts(self):

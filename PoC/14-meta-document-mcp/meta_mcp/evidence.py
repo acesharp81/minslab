@@ -73,13 +73,15 @@ def plausible(key, value):
     return True
 
 
-def parse_upload(encoded):
+def parse_upload(encoded, duplicates=()):
     if not isinstance(encoded, str) or len(encoded) > (FILE_BYTES + 2) // 3 * 4:
         raise DocumentError("INVALID_VALUE", "HWPX는 한 파일에 1 MiB까지 등록할 수 있습니다.")
     try:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
         raise DocumentError("INVALID_VALUE", "HWPX를 읽을 수 없습니다.") from None
+    if hashlib.sha256(data).hexdigest() in duplicates:
+        raise DocumentError("INVALID_VALUE", "같은 기준일의 자료가 등록되어 있습니다.")
     if not _READERS.acquire(blocking=False):
         raise DocumentError("BUSY", "다른 파일을 읽는 중입니다. 잠시 후 다시 시도하세요.")
     try:
@@ -104,7 +106,7 @@ def parse_upload(encoded):
     return data, result
 
 
-def collect(spec, project):
+def collect(spec, project, existing=()):
     if not isinstance(spec, dict) or spec.get("project_id") != project:
         raise DocumentError("ACCESS_DENIED", "현재 사업의 자료만 등록할 수 있습니다.")
     keys = spec.keys() - {"project_id", "as_of"}
@@ -122,7 +124,9 @@ def collect(spec, project):
         if "hwpx" in spec:
             if not name.lower().endswith(".hwpx"):
                 raise DocumentError("INVALID_VALUE", "HWPX 파일만 등록할 수 있습니다.")
-            raw, lines = parse_upload(spec["hwpx"])
+            raw, lines = parse_upload(
+                spec["hwpx"], {s["sha256"] for s in existing if s["as_of"] == as_of}
+            )
         else:
             text = spec["text"]
             if not isinstance(text, str) or len(text) > MAX_TEXT or len(text.splitlines()) > MAX_BLOCKS:
@@ -222,13 +226,19 @@ def matches_for(job, key):
     return [f for f in job["facts"] if f["key"] == prefix + key]
 
 
-def status(job, key):
-    facts = matches_for(job, key)
-    if not facts:
-        return "missing"
+def distinct_values(job, key):
     kind = job.get("form", {}).get("rules", {}).get(key, {}).get("kind", key)
-    distinct = {(parse_day(f["quote"]) if kind == "date" else f["quote"], f["as_of"]) for f in facts}
-    return "conflict" if len(distinct) > 1 else "candidate"
+    return {
+        (parse_day(f["quote"]) if kind == "date" else f["quote"], f["as_of"])
+        for f in matches_for(job, key)
+    }
+
+
+def status(job, key):
+    distinct = distinct_values(job, key)
+    if job.get("notices", {}).get(key) or len(distinct) > 1:
+        return "conflict"
+    return "candidate" if distinct else "missing"
 
 
 def grounded_suggestions(sources, allowed, rows):

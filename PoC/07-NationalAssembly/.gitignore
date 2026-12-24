@@ -14,6 +14,7 @@ htmlcov/
 data/raw/*
 data/processed/*
 data/openrouter_gateway.sqlite3*
+data/.minslab-gpt-*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 frontend/node_modules/
@@ -24,3 +25,7 @@ data/maintenance-backups/
 
 # Private reconstruction environment
 .env.standalone
+.runtime-db/
+
+# Keep future operational media and replay results out of source packages.
+data/recovery/*

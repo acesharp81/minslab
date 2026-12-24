@@ -70,7 +70,7 @@ def test_source_supplement_uses_versioned_turns_and_rejects_hash_mismatch():
         c = MagicMock()
         record = MagicMock()
         record.fetchone.return_value = (7, key, {'atoms': [], 'transcript_hash': fingerprint})
-        c.execute.side_effect = [record, [(seg, rev, 7, datetime.now(timezone.utc), source, None, True, None)]]
+        c.execute.side_effect = [record, [(seg, rev, 7, 'smi-7', datetime.now(timezone.utc), source, None, True, None)]]
         with patch('app.main.connect') as opened:
             opened.return_value.__enter__.return_value = c
             if key == fingerprint:

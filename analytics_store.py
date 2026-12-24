@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import re
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
@@ -44,6 +45,8 @@ def normalize_page_path(value: str) -> str:
     parsed = urlsplit(text)
     if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
         raise ValueError("방문 경로가 올바르지 않습니다.")
+    if re.fullmatch(r"/dot(?:/reports/r_[0-9a-f]{32})?/?", parsed.path):
+        return parsed.path
     allowed = (
         parsed.path == "/"
         or parsed.path == "/portfolio"

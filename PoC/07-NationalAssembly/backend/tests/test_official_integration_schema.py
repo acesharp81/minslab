@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.ingestion.official_integration_worker import (
     cached_ready_status,
+    comparison_reusable,
     normalized_cached_edits,
     temporary_document_stable,
 )
@@ -14,13 +15,21 @@ PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 
 class OfficialIntegrationSchemaTests(unittest.TestCase):
+    def test_only_reviewed_comparisons_can_carry_to_a_new_publication(self):
+        self.assertFalse(comparison_reusable({"usage_metadata": {"reuse_reason": "TEMPORARY_UPDATE_DEFERRED"}}))
+        self.assertFalse(comparison_reusable({"usage_metadata": {"comparison_mode": "SOURCE_ONLY_TIMEOUT"}}))
+        self.assertTrue(comparison_reusable({"usage_metadata": {"api_requests": 1}}))
+
     def test_llm_workers_do_not_receive_root_env_wholesale(self):
         compose = (PROJECT_DIR / "docker-compose.yml").read_text(encoding="utf-8")
         deploy_script = (
             PROJECT_DIR / "scripts" / "deploy_secure_workers.sh"
         ).read_text(encoding="utf-8")
         self.assertNotIn("../../.env", compose)
-        self.assertEqual(compose.count("MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}"), 2)
+        # Only the legacy meeting-brief fallback may receive a Mistral key.
+        section = compose.split("\n  meeting-brief-worker:", 1)[1].split("\n  official-minutes-worker:", 1)[0]
+        self.assertEqual(sum(line.lstrip().startswith("MISTRAL_API_KEY:") for line in compose.splitlines()), 1)
+        self.assertIn("MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}", section)
         self.assertIn("MEETING_BRIEF_PROVIDER: ${MEETING_BRIEF_PROVIDER:-auto}", compose)
         self.assertIn("external: true", compose)
         self.assertIn("mktemp -d /tmp/poc07-worker-env.", deploy_script)

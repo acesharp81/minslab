@@ -1,0 +1,8 @@
+[Unit]
+Description=Check PoC7 watch and backup readiness each minute
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

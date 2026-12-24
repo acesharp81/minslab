@@ -169,6 +169,58 @@ class LifecycleDatabaseTests(unittest.TestCase):
             ).fetchall()
         ]
 
+    def test_unavailable_segment_skips_snapshot_without_changing_boundary(self):
+        self.emit()
+        self.emit("AI 후속 발언", minutes=2)
+        end = self.now + timedelta(minutes=1)
+        self.lifecycle.record_boundary(self.broadcast, "RECESS", end, {"test": True})
+        with patch.object(self.lifecycle, "utterances", wraps=self.lifecycle.utterances) as read:
+            self.lifecycle.reconcile(now=self.now + timedelta(minutes=10))
+            read.assert_not_called()
+        self.assertEqual([1], self.stages())
+        self.assertEqual("WAITING", self.connection.execute(
+            "SELECT e.status FROM watch_topic_episodes e JOIN watch_sessions s ON e.session_id=s.id "
+            "WHERE s.broadcast_id=%s", (self.broadcast,),
+        ).fetchone()[0])
+
+    def test_late_ktv_detection_extends_processing_but_preserves_boundary(self):
+        self.check_late_detection("ktv.go.kr")
+
+    def test_late_assembly_detection_preserves_boundary(self):
+        self.check_late_detection("assembly.webcast.go.kr")
+
+    def check_late_detection(self, source):
+        self.emit()
+        self.emit("AI 후속 발언", minutes=2)
+        if source == "assembly.webcast.go.kr":
+            self.emit("같은 발언의 마지막 자막", minutes=2, speaker="화자 2")
+        self.connection.execute("UPDATE live_broadcasts SET source_system=%s WHERE id=%s", (source, self.broadcast))
+        end = self.now + timedelta(minutes=1)
+        LiveRepository(self.connection).finish_broadcast(self.broadcast, end)
+        self.lifecycle.record_boundary(self.broadcast, "ENDED", end, {"method": "BROADCAST_LIFECYCLE"})
+        key, original = self.connection.execute(
+            "SELECT id,cutoff_cursor FROM watch_meeting_boundaries WHERE broadcast_id=%s", (self.broadcast,)
+        ).fetchone()
+        late = self.connection.execute(
+            "SELECT max(r.event_cursor) FROM transcript_segment_revisions r JOIN transcript_segments s ON s.id=r.segment_id WHERE s.broadcast_id=%s",
+            (self.broadcast,),
+        ).fetchone()[0]
+        self.assertGreater(late, original)
+        self.assertEqual(late, self.lifecycle.boundary_snapshot_cursor(key, original))
+        # Seed real summaries for the two KTV turns, then exercise both dispatch stages.
+        from app.db.summary_repository import SummaryRepository
+        turns = self.lifecycle.utterances(self.broadcast, "ENDED", cutoff=late)
+        SummaryRepository(self.connection).save_many(self.broadcast, [{
+            "content_hash": u["content_hash"], "source_speaker_label": "", "summary": "AI 정책",
+            "live_insight": {"topic": "AI 정책", "topic_key": "AI 정책"},
+            "original_char_count": len(u["text"]), "segment_count": len(u["segment_ids"]),
+        } for u in turns], provider="fixture", model="fixture", prompt_version="fixture")
+        self.lifecycle.reconcile(now=self.now + timedelta(minutes=10))
+        self.lifecycle.reconcile(now=self.now + timedelta(minutes=11))
+        self.assertEqual([1, 2, 3], self.stages())
+        self.connection.execute("UPDATE watch_meeting_boundaries SET kind='RECESS' WHERE id=%s", (key,))
+        self.assertEqual(original, self.lifecycle.boundary_snapshot_cursor(key, original))
+
     def test_three_stages_repeated_matches_and_restart_delete_idempotency(self):
         self.emit()
         self.emit("AI 질문에 답변합니다", minutes=1)

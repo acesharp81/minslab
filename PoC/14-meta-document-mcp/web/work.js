@@ -221,14 +221,14 @@ function drawSources() {
     }),"remove");
     item.append(link);if(!job.origin)item.append(remove);el("list").append(item);
   }
-  const missing=!job.origin&&pending().some(f=>f.status==="missing"&&!job.reviews[f.id]);
+  const missing=pending().some(f=>f.status==="missing"&&!job.reviews[f.id]&&!job.origin?.mapping[f.id]);
   visible("findContext",missing);
   if(missing){
     el("contextSource").replaceChildren(new Option("등록 자료 전체",""));
     for(const s of job.sources)el("contextSource").add(new Option(s.name,s.id));
   }
   const examples=catalog.practice_ai&&job.sources.length>0&&job.sources.every(s=>s.sample);
-  visible("modelFind",missing&&examples);
+  visible("modelFind",missing&&examples&&!job.origin);
   visible("modelWrite",examples&&job.summary?.output===active&&!approved(active));
   visible("ai",!catalog.practice_ai&&!custom()&&catalog.models.length>0 && job.sources.every(s=>s.sample) &&
     pending().some(f=>f.status==="missing"&&!job.reviews[f.id]));
@@ -314,7 +314,9 @@ function choose(fact,saved) {
 }
 function review(key) {
   const rest=pending();
-  active=key||rest.find(f=>f.status!=="candidate")?.id||rest[0]?.id||job.fields[0].id;
+  const inputs=job.summary?.versions[job.summary.active-1].inputs;
+  const prerequisite=rest.find(f=>inputs?.includes(job.origin.mapping[f.id]));
+  active=key||prerequisite?.id||rest.find(f=>f.status!=="candidate")?.id||rest[0]?.id||job.fields[0].id;
   dirty=false;showingPreview=false;step(1);
   visible("workspace",true);visible("review",true);visible("discard",true);
   visible("preview",false);visible("setup",false);visible("previewButton",true);
@@ -325,7 +327,14 @@ function review(key) {
   el("instruction").textContent=f.instruction+(f.required?"":" 선택 항목입니다. 직접 입력에서 빈칸으로 확정할 수 있습니다.");
   const candidates=el("candidates");candidates.replaceChildren();
   Reuse.rules(f);
-  if(f.status!=="candidate") candidates.append(node("p",f.status==="conflict"?
+  const notices=job.notices?.[active]||[];
+  if(notices.length){
+    candidates.append(node("p","금액 변경이나 취소에 관한 문구가 있습니다. 변경 내용을 확인하고 판단 사유를 적으세요.","error"));
+    for(const n of notices){
+      const s=source(n.source),line=s.blocks.find(b=>b.block===n.block);
+      candidates.append(button(s.name+" · "+s.as_of+" · "+line.text,()=>showSource(s.id,{...n,range:[0,chars(line.text).length]})));
+    }
+  }else if(f.status!=="candidate") candidates.append(node("p",f.status==="conflict"?
     "값이나 기준일이 다릅니다. 근거를 선택하고 사유를 적으세요.":"근거가 없습니다. 자료를 추가하거나 직접 보완하세요.","error"));
   for(const fact of [...choices,null]) {
     const b=button(fact?.quote||"담당자 직접 입력",()=>{
@@ -362,7 +371,8 @@ function preview() {
   el("report").textContent="";
   el("download").disabled=!job.snapshot_id;
   el("metadata").disabled=!job.snapshot_id;
-  el("download").textContent=job.snapshot_id?"확정본 HWPX 받기 ↓":"확정 대기";
+  el("download").textContent=job.snapshot_id?(Reuse.historical()?"과거본 HWPX 받기 ↓":"확정본 HWPX 받기 ↓"):"확정 대기";
+  if(job.snapshot_id&&Reuse.historical())el("warnings").textContent="이전 작업이 바뀌었거나 삭제됐습니다. 이 사본에는 이후 변경이 반영되지 않습니다.";
   Reuse.preview();
 }
 async function reopen(id) {
@@ -398,14 +408,16 @@ el("discard").onclick=()=>run(async()=>{
   location.replace("./");
 });
 el("download").onclick=()=>run(async()=>{
-  const response=await api("generate",{snapshot_id:job.snapshot_id,template_id:job.template_id,version:job.version});
+  const historical=Reuse.historical();
+  if(historical&&!confirm("이전 작업의 변경이 반영되지 않은 과거본입니다. 이 사본을 내려받을까요?"))return;
+  const response=await api("generate",{snapshot_id:job.snapshot_id,template_id:job.template_id,version:job.version,...(historical?{historical}: {})});
   const report=JSON.parse(response.headers.get("x-metadoc-report"));
   if(!report?.ok) throw Error("결과를 검증할 수 없습니다.");
   const link=node("a");
-  link.href=URL.createObjectURL(await response.blob());link.download=(job.template_name||"행사계획서")+"-확정본.hwpx";
+  link.href=URL.createObjectURL(await response.blob());link.download=(job.template_name||"행사계획서")+(historical?"-과거본.hwpx":"-확정본.hwpx");
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   el("report").textContent=report.binding_count+"곳 반영 · 미치환 "+report.unresolved.length+"개 · 출력 시 AI 호출 "+report.model_calls+"회";
-  el("download").textContent="같은 확정본 다시 받기 ↓";
+  el("download").textContent=historical?"과거본 다시 받기 ↓":"같은 확정본 다시 받기 ↓";
   Trial.finish(job.snapshot_id);
 });
 el("context").onclick=()=>run(async()=>{

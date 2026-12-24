@@ -10,7 +10,7 @@ Lovable로 만든 acesharp81/ndmsinsptest를 MinsLab 홈페이지의 독립 Reac
 - 별도 Node 서버 또는 전용 포트: 없음
 - 프런트엔드: React 19, TanStack Router, Vite, Tailwind CSS
 - 데이터: Supabase tasks, assets, results
-- 운영 정책: 로그인 없는 공개 PoC, 관리자 메뉴와 전체 CRUD 공개
+- 홈페이지 관리자가 업무와 물건을 관리하며 점검 결과는 공개 체험으로 유지합니다. [Supabase 직접 쓰기 제한](../../docs/admin-google-login.md#현장점검플랫폼-데이터베이스)은 별도 적용이 필요합니다.
 
 원본 기준 커밋은 ca46ae10cfc94f993dc44681845f31fdff3d40d7입니다.
 
@@ -200,10 +200,10 @@ PoC/02-field-inspection-platform/
 
 ## 공개 PoC 정책
 
-현재는 사용자 요청에 따라 원본 동작을 유지합니다.
+점검 결과 입력과 조회는 체험용으로 유지합니다.
 
-- anon 역할에 SELECT, INSERT, UPDATE, DELETE 허용
-- 모든 방문자에게 관리자 메뉴 공개
+- 점검 결과의 입력·수정·삭제는 기존 공개 정책 유지
+- 업무와 물건 변경은 홈페이지 관리자만 허용
 - 사용자·조직별 데이터 분리 없음
 - 변경·삭제 이력과 승인 흐름 없음
 
@@ -273,7 +273,7 @@ CRUD는 화면 상태를 먼저 바꾸고 Supabase 요청을 비동기로 보내
 
 ## Supabase 권한의 의미
 
-마이그레이션은 `tasks/assets/results`에 RLS를 켜지만 `anon`, `authenticated` 모두에게 `USING (true) WITH CHECK (true)` 정책을 부여합니다. 이는 공개 데모를 위한 전체 CRUD 허용이며 사용자 격리가 아닙니다.
+초기 마이그레이션은 `tasks/assets/results`에 RLS를 켜지만 `anon`, `authenticated` 모두에게 `USING (true) WITH CHECK (true)` 정책을 부여합니다. 별도 [관리 쓰기 제한 정책](supabase/admin-write-policy.sql)을 적용하기 전에는 홈페이지 UI 외부에서 업무와 물건을 직접 변경할 수 있습니다. [서버 키 지문과 배포 절차](../../docs/admin-google-login.md#현장점검플랫폼-데이터베이스)를 확인하세요.
 
 운영 전 필수 변경:
 

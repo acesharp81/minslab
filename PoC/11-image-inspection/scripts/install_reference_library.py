@@ -8,6 +8,7 @@ from PIL import Image
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from app.config import Settings
+from app.daily_access import today_password
 
 
 def main():
@@ -25,7 +26,7 @@ def main():
         assert len(item['reference']['content'])<=12000
     settings=Settings()
     with httpx.Client(base_url=args.base_url,timeout=30,follow_redirects=True) as client:
-        client.post('/api/login',json={'role':'admin','password':settings.get('ADMIN_PASSWORD')}).raise_for_status()
+        client.post('/api/login',json={'role':'admin','password':today_password(settings,'admin')}).raise_for_status()
         response=client.get('/api/references');response.raise_for_status();existing=response.json()
         output=[]
         for item in catalog['records']:

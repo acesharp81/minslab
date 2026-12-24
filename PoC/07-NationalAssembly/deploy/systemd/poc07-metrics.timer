@@ -1,0 +1,10 @@
+[Unit]
+Description=PoC7 sample aggregate runtime metrics every 15 minutes
+
+[Timer]
+OnCalendar=*:00/15:00
+AccuracySec=30s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

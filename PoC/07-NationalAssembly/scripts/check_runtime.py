@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
+from datetime import datetime, timezone
 import subprocess
+import shutil
 import sys
 import requests
 from concurrent.futures import ThreadPoolExecutor
@@ -80,7 +83,13 @@ def container_checks(rows: list[dict[str, Any]], names: list[str], *, repair_pol
 def check_url(url: str) -> dict[str, Any]:
     try:
         with requests.get(url, timeout=6, stream=True) as response:
-            payload = response.raw.read(100000)
+            # iter_content decodes gzip before enforcing the JSON size limit.
+            payload = bytearray()
+            if url.endswith('/api/health') or '/api/live/broadcasts?' in url:
+                for chunk in response.iter_content(chunk_size=8192):
+                    if len(payload) + len(chunk) > 100000:
+                        return {'check': url, 'ok': False, 'error': 'ResponseTooLarge'}
+                    payload.extend(chunk)
             healthy = response.status_code == 200
             if url.endswith('/api/health'):
                 healthy = healthy and json.loads(payload).get('status') == 'ok'
@@ -89,6 +98,17 @@ def check_url(url: str) -> dict[str, Any]:
             return {'check': url, 'ok': bool(healthy), 'http_status': response.status_code}
     except Exception as exc:
         return {'check': url, 'ok': False, 'error': type(exc).__name__}
+
+
+def schedule_freshness(path: Path, now: datetime) -> dict[str, Any]:
+    """The normal ten-minute worker must publish even when no meetings are scheduled."""
+    result = {"check": "assembly_schedule_freshness", "ok": False}
+    try:
+        generated = datetime.fromisoformat(json.loads(path.read_text())["generated_at"])
+        age = (now - generated).total_seconds()
+        return {**result, "ok": -60 <= age <= 1800, "age_seconds": int(age)}
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        return {**result, "error": type(exc).__name__}
 
 
 def main() -> int:
@@ -106,6 +126,12 @@ def main() -> int:
     except Exception as exc:
         checks.append({'check': 'docker_or_postgres', 'ok': False, 'error': str(exc)})
     if args.scope == 'all':
+        storage = shutil.disk_usage(Path(__file__).resolve().parents[1])
+        checks.append({'check': 'project_disk_reserve', 'ok': storage.free >= 50 * 1024**3,
+                       'free_gib': storage.free // 1024**3})
+        checks.append(schedule_freshness(
+            Path(__file__).resolve().parents[1] / "data/processed/upcoming_schedule.json",
+            datetime.now(timezone.utc)))
         with ThreadPoolExecutor(max_workers=5) as pool:
             checks.extend(pool.map(check_url, URLS))
     ok = bool(checks) and all(check['ok'] for check in checks)

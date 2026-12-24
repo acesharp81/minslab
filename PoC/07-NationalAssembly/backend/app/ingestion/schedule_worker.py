@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import math
 from collections import Counter
@@ -257,6 +258,28 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
+def normalize_schedule_rows(records: Iterable[Any], *, digest: str) -> list[CanonicalScheduleEntry]:
+    """Keep the original record and publish valid siblings even on a malformed time."""
+    entries = []
+    rejected = 0
+    for record in records:
+        try:
+            entries.append(normalize_schedule(record))
+        except ValueError as exc:
+            invalid_time = str(exc).startswith("invalid SCH_TM component:")
+            if invalid_time:
+                untimed = normalize_schedule(replace(record, time_text=None))
+                entries.append(replace(untimed, time_text=record.time_text))
+            else:
+                rejected += 1
+            print(json.dumps({"event": "schedule.invalid_field", "source_hash": digest,
+                              "record_key": record.source_record_key,
+                              "field": "SCH_TM" if invalid_time else "SCH_DT"}), flush=True)
+    if rejected and not entries:
+        raise ValueError("No valid schedule date in source response")
+    return entries
+
+
 def sync_upcoming_schedule_once(
     *,
     api_key: str,
@@ -281,7 +304,7 @@ def sync_upcoming_schedule_once(
         )
         retrieved_at = max(retrieved_at, payload.retrieved_at)
         artifact = raw_store.save(payload, parser_version=adapter.parser_version)
-        normalized = [normalize_schedule(record) for record in adapter.parse(payload)]
+        normalized = normalize_schedule_rows(adapter.parse(payload), digest=artifact.content_hash)
         entries.extend(normalized)
         with connect(database_url) as connection:
             ScheduleRepository(connection).ingest(
@@ -317,10 +340,9 @@ def sync_ktv_schedule_once(
         )
         payload = fetch_public_source(adapter.source_key, url)
         artifact = raw_store.save(payload, parser_version=adapter.parser_version)
-        normalized = [
-            normalize_schedule(record)
-            for record in adapter.parse(payload, scheduled_date=target_date)
-        ]
+        normalized = normalize_schedule_rows(
+            adapter.parse(payload, scheduled_date=target_date), digest=artifact.content_hash,
+        )
         entries.extend(normalized)
         with connect(database_url) as connection:
             ScheduleRepository(
@@ -381,14 +403,22 @@ def main() -> None:
     apply_migrations(settings.database_url)
     while True:
         local_today = datetime.now(ZoneInfo(settings.national_assembly_timezone)).date()
-        snapshot = sync_upcoming_schedule_once(
-            api_key=settings.national_assembly_api_key,
-            database_url=settings.database_url,
-            raw_data_dir=settings.raw_data_dir,
-            processed_data_dir=settings.processed_data_dir,
-            start_date=local_today,
-            days=args.days,
-        )
+        snapshot = None
+        try:
+            snapshot = sync_upcoming_schedule_once(
+                api_key=settings.national_assembly_api_key,
+                database_url=settings.database_url,
+                raw_data_dir=settings.raw_data_dir,
+                processed_data_dir=settings.processed_data_dir,
+                start_date=local_today,
+                days=args.days,
+            )
+        except Exception as exc:
+            if args.once:
+                raise
+            # The previous atomic snapshot stays valid. KTV has an independent feed.
+            print(json.dumps({"assembly_schedule_error": type(exc).__name__,
+                              "fallback": "last_snapshot"}), flush=True)
         ktv_schedule = None
         ktv_snapshot_path = (
             settings.processed_data_dir / "ktv_council_schedule.json"
@@ -431,10 +461,10 @@ def main() -> None:
                     "fallback": "last_snapshot",
                 }, ensure_ascii=False), flush=True)
         print(json.dumps({
-            "generated_at": snapshot["generated_at"],
-            "start_date": snapshot["start_date"],
-            "end_date": snapshot["end_date"],
-            "target_count": snapshot["count"],
+            "generated_at": snapshot["generated_at"] if snapshot else None,
+            "start_date": snapshot["start_date"] if snapshot else None,
+            "end_date": snapshot["end_date"] if snapshot else None,
+            "target_count": snapshot["count"] if snapshot else None,
             "ktv_council_count": (
                 ktv_schedule.get("count") if ktv_schedule else None
             ),

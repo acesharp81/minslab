@@ -4,6 +4,71 @@ from uuid import uuid4
 from app.db.read_projection_cache import ProjectionCache,projection_cache
 from app.db.topic_structure_repository import TopicStructureRepository
 
+
+def test_report_worker_budget_is_process_local_and_preserves_expiry():
+    now = [0.0]
+    worker = ProjectionCache(clock=lambda: now[0])
+    worker.configure_report_worker()
+    api = ProjectionCache()
+    assert (api.max_bytes, api.max_entries) == (32 * 1024**2, 256)
+    assert (worker.max_bytes, worker.max_entries) == (64 * 1024**2, 512)
+    assert worker.ttl == api.ttl == 300
+    for i in range(256):
+        for kind in ('current', 'progress'):
+            worker.put((kind, i), {'evidence': '비공식 원문', 'id': i})
+    now[0] = 299
+    assert worker.get(('current', 0))['id'] == 0
+    worker.put(('current', 256), {'id': 256})
+    assert worker.get(('progress', 0)) is None
+    stats = worker.stats()
+    assert stats == {'entries': 512, 'compressed_bytes': worker.bytes,
+                     'limit_bytes': 64 * 1024**2, 'hits': 1, 'misses': 1}
+    now[0] = 300
+    assert worker.get(('current', 0)) is None
+    assert worker.get(('current', 256)) == {'id': 256}
+
+
+def test_only_continuous_meeting_worker_configures_the_scan_cache(monkeypatch):
+    import pytest
+    from app.ingestion import meeting_brief_worker as worker
+
+    class StopBeforeWork(Exception):
+        pass
+
+    cache = ProjectionCache()
+    monkeypatch.setattr('app.db.read_projection_cache.projection_cache', cache)
+    monkeypatch.setattr(worker, 'get_settings', lambda: SimpleNamespace(database_url='unused'))
+    monkeypatch.setattr(worker, 'apply_migrations', lambda url: None)
+    with patch('threading.Thread.start', side_effect=StopBeforeWork) as start, \
+            patch('app.ingestion.report_finalization.process_available', side_effect=StopBeforeWork):
+        monkeypatch.setattr('sys.argv', ['worker', '--once'])
+        with pytest.raises(StopBeforeWork):
+            worker.main()
+        start.assert_not_called()
+        assert cache.max_bytes == 32 * 1024**2
+        monkeypatch.setattr('sys.argv', ['worker'])
+        with pytest.raises(StopBeforeWork):
+            worker.main()
+        start.assert_called_once()
+        assert cache.max_bytes == 64 * 1024**2
+
+
+def test_worker_cache_still_checks_new_batches_and_changed_brief_immediately():
+    cache = ProjectionCache()
+    cache.configure_report_worker()
+    connection = Connection()
+    repo = TopicStructureRepository(connection)
+    item = {'brief_id': uuid4(), 'brief': {'topics': []}}
+    with patch('app.db.topic_structure_repository.projection_cache', cache), \
+            patch.object(repo, '_build_current', side_effect=[{'v': 1}, {'v': 2}, {'v': 3}]) as build:
+        assert repo.current(item) == repo.current(item) == {'v': 1}
+        connection.version = (*connection.version[:2], 2, 'new')
+        assert repo.current(item) == {'v': 2}
+        item['brief']['headline'] = '추가 근거'
+        assert repo.current(item) == {'v': 3}
+        assert build.call_count == 3
+
+
 def test_returned_or_original_mutations_never_change_cached_evidence():
     cache=ProjectionCache();value={'evidence':[{'text':'original'}]};cache.put('one',value)
     value['evidence'][0]['text']='caller mutated'

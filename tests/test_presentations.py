@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 import main
 import presentation_loader
+import presentation_video
 
 
-async def call_app(path: str, method: str = "GET", payload: dict | None = None):
+async def call_app(path: str, method: str = "GET", payload: dict | bytes | None = None, *, headers=None):
     sent = []
-    raw_body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8") if payload is not None else b""
+    path, _, query = path.partition("?")
+    raw_body = b""
+    if isinstance(payload, bytes):
+        raw_body = payload
+    elif payload is not None:
+        raw_body = json.dumps(payload, ensure_ascii=False).encode()
+    request_headers = {"content-type": "application/json", "content-length": str(len(raw_body)), **(headers or {})}
     delivered = False
 
     async def receive():
@@ -32,8 +43,8 @@ async def call_app(path: str, method: str = "GET", payload: dict | None = None):
         "scheme": "https",
         "path": path,
         "raw_path": path.encode("ascii"),
-        "query_string": b"",
-        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(raw_body)).encode("ascii"))],
+        "query_string": query.encode(),
+        "headers": [(key.encode(), value.encode()) for key, value in request_headers.items()],
         "client": ("203.0.113.10", 12345),
         "server": ("testserver", 443),
     }
@@ -52,6 +63,120 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.directory_patch.start()
         self.addCleanup(self.directory_patch.stop)
+
+    async def upload_video(self, data, start=0, total=None, slug=None, authenticated=True):
+        headers = {
+            "content-type": "application/octet-stream",
+            "content-range": f"bytes {start}-{start+len(data)-1}/{total or len(data)}",
+            "x-upload-id": "a" * 32,
+            "x-filename": quote("시연 영상.mp4"),
+            "x-presentation-title": quote("시연 자료"),
+            "x-presentation-id": slug or "",
+        }
+        with mock.patch.object(main, "admin_session", return_value=authenticated):
+            return await call_app("/api/admin/presentations", "PUT" if slug else "POST", data, headers=headers)
+
+    async def test_video_upload_auth_limit_and_invalid_content(self):
+        start, _ = await self.upload_video(b"ab", authenticated=False)
+        self.assertEqual(start["status"], 401)
+        limit = 200 * 1024 * 1024
+        start, _ = await self.upload_video(b"ab", total=limit + 1)
+        self.assertEqual(start["status"], 413)
+        start, _ = await self.upload_video(b"ab", total=1)
+        self.assertEqual(start["status"], 400)
+        start, _ = await self.upload_video(b"<html>not video</html>")
+        self.assertEqual(start["status"], 400)
+        self.assertEqual(list(Path(self.temp_dir.name).rglob("*.part")), [])
+        start, _ = await self.upload_video(b"ab", total=limit)
+        self.assertEqual(start["status"], 202)
+        start, _ = await self.upload_video(b"cd", start=1, total=limit)
+        self.assertEqual(start["status"], 400)
+        self.assertEqual(presentation_loader.load_presentations(), [])
+
+    async def test_video_probe_when_service_path_only_contains_venv(self):
+        sample = Path(self.temp_dir.name) / "sample.mp4"
+        sample.write_bytes(b"\x00\x00\x00\x18ftypisom")
+        with mock.patch.dict(os.environ, {"PATH": str(Path(self.temp_dir.name) / "venv/bin")}), \
+                mock.patch.object(os, "defpath", self.temp_dir.name), \
+                mock.patch.object(presentation_video.subprocess, "run") as run:
+            probe = Path(self.temp_dir.name) / "ffprobe"
+            probe.touch(mode=0o755)
+            run.return_value = subprocess.CompletedProcess([], 0, b"64,64")
+            start, _ = await self.upload_video(sample.read_bytes())
+            self.assertEqual(start["status"], 201)
+            self.assertEqual(run.call_args.args[0][0], str(probe))
+
+    async def test_real_mp4_video_track_and_corrupt_container(self):
+        ffmpeg = shutil.which("ffmpeg") or shutil.which("ffmpeg", path=os.defpath)
+        if not ffmpeg or not (shutil.which("ffprobe") or shutil.which("ffprobe", path=os.defpath)):
+            self.skipTest("FFmpeg required")
+        sample = Path(self.temp_dir.name) / "sample.mp4"
+        subprocess.run(
+            [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x64:d=0.2",
+             "-c:v", "mpeg4", "-threads", "1", str(sample)], check=True,
+        )
+        data = sample.read_bytes()
+        start, _ = await self.upload_video(data[:24])
+        self.assertEqual(start["status"], 400)
+        start, body = await self.upload_video(data)
+        self.assertEqual(start["status"], 201)
+        _, original = await call_app(json.loads(body)["created"]["url"])
+        self.assertEqual(original, data)
+
+    async def test_video_publish_seek_and_download(self):
+        start, _ = await self.upload_video(b"0123", total=10)
+        self.assertEqual(start["status"], 202)
+        self.assertEqual(presentation_loader.load_presentations(), [])
+        with mock.patch.object(presentation_video, "_check_video"):
+            start, body = await self.upload_video(b"456789", start=4, total=10)
+        self.assertEqual(start["status"], 201)
+        item = json.loads(body)["created"]
+        self.assertEqual(item["kind"], "video")
+        self.assertEqual(item["size_bytes"], 10)
+        url = item["url"]
+        for requested, expected, response in [
+            ("bytes=2-5", b"2345", b"bytes 2-5/10"),
+            ("bytes=7-", b"789", b"bytes 7-9/10"),
+            ("bytes=-2", b"89", b"bytes 8-9/10"),
+            ("bytes=8-100", b"89", b"bytes 8-9/10"),
+        ]:
+            start, body = await call_app(url, headers={"range": requested})
+            self.assertEqual((start["status"], body), (206, expected))
+            self.assertEqual(dict(start["headers"])[b"content-range"], response)
+        start, body = await call_app(url, headers={"range": "bytes=10-"})
+        self.assertEqual((start["status"], body), (416, b""))
+        self.assertEqual(dict(start["headers"])[b"content-range"], b"bytes */10")
+        start, body = await call_app(url, "HEAD")
+        headers = dict(start["headers"])
+        self.assertEqual(body, b"")
+        self.assertEqual(headers[b"content-type"], b"video/mp4")
+        self.assertEqual(headers[b"content-length"], b"10")
+        self.assertEqual(headers[b"accept-ranges"], b"bytes")
+        start, body = await call_app(url + "?download=1")
+        self.assertEqual(body, b"0123456789")
+        disposition = dict(start["headers"])[b"content-disposition"]
+        self.assertIn(b"attachment", disposition)
+        self.assertIn(quote("시연 영상.mp4").encode(), disposition)
+
+    async def test_html_video_replacement_and_rename_keep_url(self):
+        item = presentation_loader.save_presentation("원본", "<html>slides</html>")
+        slug = item["id"]
+        start, _ = await self.upload_video(b"not a video", slug=slug)
+        self.assertEqual(start["status"], 400)
+        self.assertEqual(presentation_loader.presentation_file(slug).read_text(), "<html>slides</html>")
+        with mock.patch.object(presentation_video, "_check_video"):
+            start, body = await self.upload_video(b"movie", slug=slug)
+        self.assertEqual(start["status"], 200)
+        self.assertEqual(json.loads(body)["updated"]["url"], item["url"])
+        renamed = presentation_loader.update_presentation(slug, "변경")
+        self.assertEqual(renamed["kind"], "video")
+        video = presentation_loader.presentation_file(slug)
+        self.assertEqual(video.read_bytes(), b"movie")
+        updated = presentation_loader.update_presentation(slug, "발표", "<html>new</html>")
+        self.assertFalse(video.exists())
+        self.assertEqual(updated["url"], item["url"])
+        self.assertEqual(updated["kind"], "html")
+        self.assertEqual(updated["created_at"], item["created_at"])
 
     async def test_admin_upload_requires_session(self):
         start, body = await call_app("/api/admin/presentations", "POST", {"title": "자료", "html": "<html></html>"})
@@ -105,7 +230,9 @@ class PresentationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("AI 추진계획".encode("utf-8"), home_body)
 
     async def test_admin_page_contains_upload_controls(self):
-        start, body = await call_app("/admin")
+        with mock.patch.object(main, "admin_session", return_value={"provider":"google"}), \
+             mock.patch.object(main, "ADMIN_AUTH", mode="google"):
+            start, body = await call_app("/admin")
         self.assertEqual(start["status"], 200)
         self.assertIn(b'id="presentationForm"', body)
         self.assertIn("왼쪽 트리 타이틀".encode("utf-8"), body)

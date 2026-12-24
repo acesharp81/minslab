@@ -4,7 +4,7 @@ import json
 import sys
 
 from .document import blocks
-from .package import DocumentError, read_sections, unpack
+from .package import MANIFEST, OUTPUT_MARK, DocumentError, read_sections, unpack, xml
 
 FILE_BYTES = 1024 * 1024
 MAX_TEXT = 16000
@@ -16,7 +16,13 @@ def read_document(data):
         raise DocumentError("INVALID_VALUE", "HWPX는 한 파일에 1 MiB까지 등록할 수 있습니다.")
     result = []
     size = 0
-    for block in blocks(read_sections(unpack(data))):
+    parts = unpack(data)
+    if any(n.get("name") == OUTPUT_MARK for n in xml(parts[MANIFEST]).iter()):
+        raise DocumentError(
+            "INVALID_VALUE",
+            "메타문서MCP 생성본은 근거로 등록할 수 없습니다. 원본 업무자료를 선택하세요.",
+        )
+    for block in blocks(read_sections(parts)):
         if not block.text.strip() or block.locked:
             continue
         size += len(block.text)

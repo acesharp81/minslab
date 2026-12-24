@@ -1,0 +1,17 @@
+[Unit]
+Description=Resume verified PoC7 local archive backlog during idle hours
+After=docker.service
+ConditionPathExists=!/home/ubuntu/apps/myservice/PoC/07-NationalAssembly/data/processed/.archive-20261221.complete
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/apps/myservice/PoC/07-NationalAssembly
+ExecCondition=/usr/bin/docker exec poc07-national-assembly-db sh -c 'test "$(psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1")" = 0' check "SELECT count(*) FROM live_broadcasts WHERE lifecycle_status='LIVE'"
+ExecStart=/usr/bin/flock -n -E 75 /var/backups/poc07-core/backup.lock /usr/sbin/runuser -u ubuntu -- /usr/bin/python3 -B scripts/archive_raw.py --compact --as-of 2026-12-21 --budget-seconds 480
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStartSec=12min
+SuccessExitStatus=75

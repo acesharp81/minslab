@@ -3,16 +3,17 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from app.config import Settings
+from app.daily_access import today_password
 from app.main import create_app
 from app.rules import PACK
 
 @pytest.fixture
 def client(tmp_path):
-    s=Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'admin-test','REVIEWER_PASSWORD':'review-test','SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'false','PIXEL_TEXT_ENABLED':'false','SHARED_BUDGET_HTTP':'false','USAGE_GATEWAY_URL':'','SHARED_BUDGET_DATABASE_URL':'','OPENROUTER_API_KEY':'','OPENROUTER_GATEWAY_URL':''})
+    s=Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'false','PIXEL_TEXT_ENABLED':'false','SHARED_BUDGET_HTTP':'false','USAGE_GATEWAY_URL':'','SHARED_BUDGET_DATABASE_URL':'','OPENROUTER_API_KEY':'','OPENROUTER_GATEWAY_URL':''})
     with TestClient(create_app(s)) as c:yield c
 
 def login(c,role='admin'):
-    assert c.post('/api/login',json={'role':role,'password':'admin-test' if role=='admin' else 'review-test'}).status_code==200
+    assert c.post('/api/login',json={'role':role,'password':today_password(c.app.state.settings,role)}).status_code==200
 
 
 def test_quality_plan_is_read_only_version_scoped_and_execution_is_admin_only(client,monkeypatch):
@@ -95,13 +96,13 @@ def test_auth_csrf_prefix_and_secret_nonexposure(client):
     assert client.get('/poc/image-inspection/health').json()['steps']==156
     assert client.get('/poc/image-inspection/').status_code==200
     assert client.get('/.env').status_code==404
-    assert client.post('/api/login',headers={'Origin':'https://evil.test'},json={'role':'admin','password':'admin-test'}).status_code==403
-    assert 'admin-test' not in client.get('/api/config').text
+    assert client.post('/api/login',headers={'Origin':'https://evil.test'},json={'role':'admin','password':today_password(client.app.state.settings,'admin')}).status_code==403
+    assert today_password(client.app.state.settings,'admin') not in client.get('/api/config').text
     login(client,'reviewer');assert client.post('/api/usage/sync').status_code==403
 
 @pytest.mark.parametrize('prefix',['','/poc/image-inspection'])
 def test_logout_revokes_session_and_clears_cookie_at_login_path(client,prefix):
-    response=client.post(prefix+'/api/login',json={'role':'reviewer','password':'review-test'})
+    response=client.post(prefix+'/api/login',json={'role':'reviewer','password':today_password(client.app.state.settings,'reviewer')})
     assert response.status_code==200
     token=response.cookies['poc11_session']
     assert client.get(prefix+'/api/jobs').status_code==200

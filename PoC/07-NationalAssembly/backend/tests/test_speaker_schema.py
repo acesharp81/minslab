@@ -51,7 +51,9 @@ class SpeakerSchemaTests(unittest.TestCase):
             "syncLiveInsightHeight",
             "ResizeObserver",
             "activeSummary.scrollTop = activeSummary.scrollHeight",
-            "실시간 자막 + 발언 묶음별 요약",
+            '? "발언 묶음별 요약 + 원문" : "실시간 발언 전체"',
+            'const rows = transcriptParagraphs(assemblyTranscriptState.segments.values())',
+            'body.textContent = row.text',
         ):
             self.assertIn(marker, script)
         self.assertNotIn("assemblyCaptionOverlay", script)

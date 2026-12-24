@@ -96,7 +96,11 @@ def classification_request(turns: list[dict[str, Any]], state: dict[str, Any]) -
                      'segment_ids':[str(v) for v in u.get('segment_ids',[])], 'revision_ids':[str(v) for v in u.get('revision_ids',[])],
                      'summary': u['summary'], 'topic': insight.get('topic'), 'role': insight.get('role'),
                      'task': insight.get('task'), 'previous_group_id': old.get('group_id')})
-    return {'profile': PROFILE, 'catalog': state.get('groups', {}), 'turns': rows}
+    # Excluded or superseded evidence must not seed topics for new speech.
+    valid = {assignments[str(u['utterance_id'])]['group_id'] for u in eligible
+             if assignments.get(str(u['utterance_id']), {}).get('fingerprint') == fingerprint(u)}
+    catalog = {k: v for k, v in state.get('groups', {}).items() if k in valid}
+    return {'profile': PROFILE, 'catalog': catalog, 'turns': rows}
 
 
 def build_prompt(request: dict[str, Any]) -> str:

@@ -18,7 +18,7 @@ def test_timeout_projection_retries_and_does_not_complete_job(monkeypatch):
     generate = Mock(return_value={'status': 'RETRY_WAIT', 'api_requests': 1})
     monkeypatch.setattr(worker, 'generate_one', generate)
     worker.process_available(limit=1)
-    repo.retry.assert_called_once_with('j', 'OFFICIAL_COMPARISON_PENDING')
+    repo.retry.assert_called_once_with('j', 'OFFICIAL_COMPARISON_PENDING', stability_window=None)
     repo.complete.assert_not_called()
     # A previous timeout must actually retry comparison, not request source-only mode.
     assert 'source_only_due_to_prior_failure' not in generate.call_args.kwargs

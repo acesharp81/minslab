@@ -66,3 +66,31 @@ class OfficialMinutesBodyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class FetchTests(unittest.TestCase):
+    url = "https://record.assembly.go.kr/assembly/viewer/minutes/xml.do?id=1"
+
+    def test_transient_retry_and_read_timeout(self):
+        import requests
+        from unittest.mock import patch, Mock
+        from app.ingestion.official_minutes_body import fetch_official_minutes_body
+        ok = Mock(status_code=200, headers={}, content=b"ok")
+        with patch("requests.Session") as session, patch("time.sleep") as sleep:
+            get = session.return_value.__enter__.return_value.get
+            get.side_effect = [ok, requests.ReadTimeout(), ok, ok]
+            self.assertEqual(fetch_official_minutes_body(self.url).content, b"ok")
+            self.assertEqual(get.call_args.kwargs["timeout"], (10, 55))
+            self.assertEqual(session.call_count, 2)
+            sleep.assert_called_once_with(2)
+
+    def test_no_retry_on_quota_or_missing(self):
+        import requests
+        from unittest.mock import patch, Mock
+        from app.ingestion.official_minutes_body import fetch_official_minutes_body
+        for code in (404, 429):
+            with patch("requests.Session") as session:
+                session.return_value.__enter__.return_value.get.return_value.raise_for_status.side_effect = (
+                    requests.HTTPError(response=Mock(status_code=code)))
+                with self.assertRaises(requests.HTTPError):
+                    fetch_official_minutes_body(self.url)
+                self.assertEqual(session.call_count, 1)

@@ -23,20 +23,21 @@ RUNTIME_DIR="$(mktemp -d /tmp/poc07-live-capture.XXXXXX)"
 trap 'rm -rf -- "${RUNTIME_DIR}"' EXIT
 umask 077
 
-ENV_FILE="${RUNTIME_DIR}/capture.env"
-awk -F= '
-  $1 == "DATABASE_URL" || $1 == "RAW_DATA_DIR" || $1 == "PROCESSED_DATA_DIR" ||
-  $1 == "MISTRAL_API_KEY" || $1 == "MISTRAL_BASE_URL" ||
-  $1 == "MISTRAL_MONTHLY_CREDIT_USD" ||
-  $1 == "EXECUTIVE_TRANSCRIPTION_MODEL" ||
-  $1 == "EXECUTIVE_AUDIO_CHUNK_SECONDS" ||
-  $1 == "EXECUTIVE_TRANSCRIPTION_USD_PER_MINUTE" { print }
-' "${PROJECT_ENV}" > "${ENV_FILE}"
-chmod 600 "${ENV_FILE}"
+BASE_ENV="${RUNTIME_DIR}/capture.env"
+AUDIO_ENV="${RUNTIME_DIR}/audio.env"
+awk -F= '$1=="DATABASE_URL" || $1=="RAW_DATA_DIR" || $1=="PROCESSED_DATA_DIR" || $1=="POC07_DB_POOL_SIZE"' "${PROJECT_ENV}" > "${BASE_ENV}"
+"${SCRIPT_DIR}/runtime_db_env.sh" live-monitor "${BASE_ENV}"
+grep -Eq '^DATABASE_URL=.+$' "${BASE_ENV}" || { echo "Missing database configuration" >&2; exit 1; }
+if [[ ${1:-} != "--monitor-only" ]]; then
+  cp "${BASE_ENV}" "${AUDIO_ENV}"
+  "${SCRIPT_DIR}/prepare_free_stt.sh" "${PROJECT_ENV}" "${AUDIO_ENV}" "${IMAGE}"
+fi
 
 deploy() {
   local name="$1"
   shift
+  local ENV_FILE="${BASE_ENV}"
+  if [[ "${name}" == *-executive-caption-worker ]]; then ENV_FILE="${AUDIO_ENV}"; fi
   local rollback="${name}-rollback-$(date -u +%Y%m%d%H%M%S)"
   if docker container inspect "${name}" >/dev/null 2>&1; then
     docker stop "${name}" >/dev/null
@@ -44,7 +45,7 @@ deploy() {
   else
     rollback=""
   fi
-  if ! docker run -d --name "${name}" --restart unless-stopped \
+  if ! docker run -d --name "${name}" --restart unless-stopped --log-opt max-size=20m --log-opt max-file=4 \
       --network "${NETWORK}" --env-file "${ENV_FILE}" \
       -v "${PROJECT_DIR}/data:/app/data" -w /app -u appuser \
       "${IMAGE}" "$@" >/dev/null; then

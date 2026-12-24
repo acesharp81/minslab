@@ -1,0 +1,22 @@
+[Unit]
+Description=MinsLab Dot private Google Drive outbox collector
+After=network-online.target myservice.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/apps/myservice
+ExecStart=/home/ubuntu/apps/myservice/.venv/bin/python3 -B /home/ubuntu/apps/myservice/dot_drive.py
+TimeoutStartSec=270
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/apps/myservice/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+Nice=10

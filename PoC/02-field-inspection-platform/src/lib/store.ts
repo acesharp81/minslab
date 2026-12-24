@@ -73,14 +73,6 @@ export function uid() {
   return Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
 }
 
-function defaultCustomFields(): CustomField[] {
-  return [
-    { id: uid(), name: "점검항목", type: "text", length: 100 },
-    { id: uid(), name: "점검결과", type: "text", length: 200 },
-    { id: uid(), name: "점검사진", type: "photo", length: 4 },
-  ];
-}
-
 // ---------- mapping helpers ----------
 import type { Json } from "@/integrations/supabase/types";
 type TaskRow = { task_id: string; task_name: string; purpose: string; content: string; department: string; manager: string; custom_fields: Json };
@@ -122,37 +114,19 @@ const listeners = new Set<() => void>();
 function emit() { listeners.forEach((l) => l()); }
 function set(next: Partial<State>) { state = { ...state, ...next }; emit(); }
 
-// ---------- seed ----------
-async function seedIfEmpty() {
-  const a1: Asset = { assetId: uid(), name: "강남구청사 본관", category: "시설물", address: "서울 강남구 학동로 426", addressDetail: "본관 3층", sido: "서울특별시" };
-  const a2: Asset = { assetId: uid(), name: "북한산 백운대 구역", category: "산", address: "서울 강북구 우이동 산 14", addressDetail: "백운대 구간", sido: "서울특별시" };
-  const a3: Asset = { assetId: uid(), name: "한강 잠수교 교각", category: "하천", address: "서울 서초구 반포동 1-1", addressDetail: "교각 12번", sido: "서울특별시" };
-
-  const t1Fields = defaultCustomFields();
-  const t2Fields = defaultCustomFields();
-  const t1: Task = { taskId: uid(), taskName: "소방 시설 정기 점검", purpose: "화재 예방 및 시설 안전 확보", content: "소화전, 스프링클러, 경보 시스템 점검", department: "안전관리과", manager: "홍길동", customFields: t1Fields };
-  const t2: Task = { taskId: uid(), taskName: "교량 안전 점검", purpose: "교량 구조 안전성 확인", content: "교각/난간/노면 균열 및 부식 점검", department: "시설관리과", manager: "이철수", customFields: t2Fields };
-
-  const today = new Date().toISOString().slice(0, 10);
-  const year = new Date().getFullYear();
-  const mk = (taskId: string, fields: CustomField[], assetId: string, inspector: string, item: string, result: string, status: InspectionStatus, confirmer = ""): Result => ({
-    resultId: uid(), taskId, createdAt: new Date().toISOString(), year, assetId, inspector,
-    inspectedAt: today, status, confirmer,
-    customValues: { [fields[0].id]: item, [fields[1].id]: result, [fields[2].id]: [] },
-  });
-
-  const tasks = [t1, t2];
-  const assets = [a1, a2, a3];
-  const results = [
-    mk(t1.taskId, t1Fields, a1.assetId, "홍길동", "소화전 수압", "정상 작동 확인", "점검완료", "김감독"),
-    mk(t1.taskId, t1Fields, a1.assetId, "김영희", "스프링클러", "노즐 1개 교체 필요", "점검중"),
-    mk(t2.taskId, t2Fields, a3.assetId, "이철수", "교각 균열", "—", "등록"),
-  ];
-
-  await supabase.from("tasks").insert(tasks.map(taskToRow));
-  await supabase.from("assets").insert(assets.map(assetToRow));
-  await supabase.from("results").insert(results.map(resultToRow));
-  return { tasks, assets, results };
+async function writeAdmin(table: "tasks"|"assets", action: "insert"|"update"|"delete", id: string, values?: object) {
+  try {
+    const response = await fetch("/api/admin/field-inspection/" + table, {
+      method: "POST", headers: {"Content-Type":"application/json"}, cache: "no-store",
+      body: JSON.stringify({action,id,values}),
+    });
+    if (response.status === 401) throw Error("홈페이지 관리자 로그인이 필요합니다.");
+    if (!response.ok || !(await response.json()).ok) throw Error("변경 사항을 저장하지 못했습니다. 새로고침 후 다시 시도하세요.");
+    return true;
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : "저장하지 못했습니다.");
+    return false;
+  }
 }
 
 // ---------- load ----------
@@ -167,10 +141,6 @@ async function loadAll() {
   let assets = (assetsRes.data ?? []).map((r) => rowToAsset(r as AssetRow));
   let results = (resultsRes.data ?? []).map((r) => rowToResult(r as ResultRow));
 
-  if (tasks.length === 0 && assets.length === 0 && results.length === 0) {
-    const seeded = await seedIfEmpty();
-    tasks = seeded.tasks; assets = seeded.assets; results = seeded.results;
-  }
   set({ tasks, assets, results, loaded: true });
 }
 function ensureLoaded() {
@@ -192,47 +162,51 @@ export const store = {
   },
   reload: () => { loadPromise = null; ensureLoaded(); },
 
-  addTask(input: Omit<Task, "taskId">) {
-    const t: Task = { ...input, taskId: uid() };
-    set({ tasks: [...state.tasks, t] });
-    supabase.from("tasks").insert(taskToRow(t)).then(({ error }) => error && reportError("addTask", error));
-    return t;
+  async addTask(input: Omit<Task, "taskId">) {
+    const item: Task = { ...input, taskId: uid() };
+    const { task_id, ...values } = taskToRow(item);
+    if (!await writeAdmin("tasks", "insert", task_id, values)) return;
+    set({ tasks: [...state.tasks, item] });
+    return item;
   },
-  updateTask(id: string, patch: Partial<Task>) {
-    const next = state.tasks.map((t) => (t.taskId === id ? { ...t, ...patch } : t));
-    set({ tasks: next });
-    const t = next.find((x) => x.taskId === id);
-    if (t) {
-      const { task_id, ...rest } = taskToRow(t);
-      supabase.from("tasks").update(rest).eq("task_id", task_id).then(({ error }) => error && reportError("updateTask", error));
-    }
+  async updateTask(id: string, patch: Partial<Task>) {
+    const current = state.tasks.find(x => x.taskId === id);
+    if (!current) return;
+    const item = { ...current, ...patch };
+    const { task_id, ...values } = taskToRow(item);
+    if (!await writeAdmin("tasks", "update", id, values)) return;
+    set({ tasks: state.tasks.map(x => x.taskId === id ? item : x) });
+    return item;
   },
-  deleteTask(id: string) {
+  async deleteTask(id: string) {
+    if (!await writeAdmin("tasks", "delete", id)) return;
     set({
-      tasks: state.tasks.filter((t) => t.taskId !== id),
+      tasks: state.tasks.filter(x => x.taskId !== id),
       results: state.results.filter((r) => r.taskId !== id),
     });
-    supabase.from("tasks").delete().eq("task_id", id).then(({ error }) => error && reportError("deleteTask", error));
   },
 
-  addAsset(input: Omit<Asset, "assetId">) {
-    const a: Asset = { ...input, assetId: uid() };
-    set({ assets: [...state.assets, a] });
-    supabase.from("assets").insert(assetToRow(a)).then(({ error }) => error && reportError("addAsset", error));
-    return a;
+  async addAsset(input: Omit<Asset, "assetId">) {
+    const item: Asset = { ...input, assetId: uid() };
+    const { asset_id, ...values } = assetToRow(item);
+    if (!await writeAdmin("assets", "insert", asset_id, values)) return;
+    set({ assets: [...state.assets, item] });
+    return item;
   },
-  updateAsset(id: string, patch: Partial<Asset>) {
-    const next = state.assets.map((a) => (a.assetId === id ? { ...a, ...patch } : a));
-    set({ assets: next });
-    const a = next.find((x) => x.assetId === id);
-    if (a) {
-      const { asset_id, ...rest } = assetToRow(a);
-      supabase.from("assets").update(rest).eq("asset_id", asset_id).then(({ error }) => error && reportError("updateAsset", error));
-    }
+  async updateAsset(id: string, patch: Partial<Asset>) {
+    const current = state.assets.find(x => x.assetId === id);
+    if (!current) return;
+    const item = { ...current, ...patch };
+    const { asset_id, ...values } = assetToRow(item);
+    if (!await writeAdmin("assets", "update", id, values)) return;
+    set({ assets: state.assets.map(x => x.assetId === id ? item : x) });
+    return item;
   },
-  deleteAsset(id: string) {
-    set({ assets: state.assets.filter((a) => a.assetId !== id) });
-    supabase.from("assets").delete().eq("asset_id", id).then(({ error }) => error && reportError("deleteAsset", error));
+  async deleteAsset(id: string) {
+    if (!await writeAdmin("assets", "delete", id)) return;
+    set({
+      assets: state.assets.filter(x => x.assetId !== id),
+    });
   },
 
   addResult(input: Omit<Result, "resultId" | "createdAt">) {

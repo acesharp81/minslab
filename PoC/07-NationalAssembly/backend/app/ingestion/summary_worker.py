@@ -48,12 +48,35 @@ def watch_summary_scope(utterances: list[dict[str, Any]], start_cursor: int) -> 
     return utterances[max(0, first - CONTEXT_BEFORE_ITEMS):] if first < len(utterances) else []
 
 
+def retire_superseded_waits(connection: Any, broadcast_id: Any, cursor: int,
+                            utterances: list[dict[str, Any]]) -> int:
+    """Keep failure history, retiring only obsolete snapshots of a final transcript."""
+    if not cursor or not utterances:
+        return 0
+    return connection.execute("""
+        UPDATE transcript_utterance_summary_failures f
+        SET last_error='BUDGET_WAIT_SUPERSEDED',updated_at=now()
+        WHERE f.broadcast_id=%s AND f.last_error='BUDGET_WAIT' AND f.retry_after<=now()
+          AND f.content_hash<>ALL(%s)
+          AND EXISTS (SELECT 1 FROM live_broadcasts b JOIN meeting_brief_progress p ON p.broadcast_id=b.id
+                      WHERE b.id=f.broadcast_id AND b.lifecycle_status='ENDED'
+                        AND b.ended_at<now()-interval '1 hour' AND p.status='COMPLETED'
+                        AND b.source_last_event_cursor=%s)
+          AND NOT EXISTS (SELECT 1 FROM watch_topic_episodes e JOIN watch_sessions s ON s.id=e.session_id
+                          WHERE s.broadcast_id=f.broadcast_id AND e.status IN ('OPEN','WAITING'))
+          AND NOT EXISTS (SELECT 1 FROM transcript_utterance_summaries done
+                          WHERE done.broadcast_id=f.broadcast_id AND done.content_hash=f.content_hash
+                            AND done.prompt_version=f.prompt_version)
+    """, (broadcast_id, [u['content_hash'] for u in utterances], cursor)).rowcount
+
+
 def process_available(
     database_url: str,
     client: SummaryClient,
     *,
     daily_limit: int = 950,
     shared_pool: bool = False,
+    idle_ended: dict | None = None,
     monthly_credit_usd: float = 10.0,
     input_usd_per_million: float = 0.15,
     output_usd_per_million: float = 0.60,
@@ -67,7 +90,7 @@ def process_available(
             SELECT id, lifecycle_status, EXISTS (
                 SELECT 1 FROM watch_topic_episodes e JOIN watch_sessions s ON s.id=e.session_id
                 WHERE s.broadcast_id=live_broadcasts.id AND e.status IN ('OPEN','WAITING')
-            ) AS watched
+            ) AS watched, source_last_event_cursor
             FROM live_broadcasts
             WHERE (
                     (institution = 'LEGISLATURE' AND source_system = 'assembly.webcast.go.kr')
@@ -111,7 +134,16 @@ def process_available(
               ),
               "monthly_cost_usd": 0.0,
               "monthly_tokens": 0}
-    for broadcast_id, lifecycle_status, watched in rows:
+    now = time.monotonic()
+    if idle_ended is not None:
+        for key in [key for key, (_, deadline) in idle_ended.items() if deadline <= now]:
+            del idle_ended[key]
+    for broadcast_id, lifecycle_status, watched, cursor in rows:
+        if idle_ended is not None:
+            cached = idle_ended.get(broadcast_id)
+            if lifecycle_status == "ENDED" and cached and cached[0] == cursor:
+                continue
+            idle_ended.pop(broadcast_id, None)
         with connect(database_url) as connection:
             segments = LiveRepository(connection).broadcast_transcript_snapshot(
                 broadcast_id, lifecycle_status=lifecycle_status,
@@ -123,16 +155,19 @@ def process_available(
         utterances = closed_utterances(prepared, lifecycle_status=lifecycle_status,
                                       include_stable_partial=watched)
         with connect(database_url) as connection:
+            if lifecycle_status == "ENDED" and not watched:
+                retire_superseded_waits(connection, broadcast_id, cursor, utterances)
             # A recess closes the current turn even before another speaker appears.
             # Cache these boundary snapshots through the existing summary pipeline.
             from ..db.watch_lifecycle_repository import WatchLifecycleRepository
             boundaries = connection.execute(
-                """SELECT DISTINCT b.cutoff_cursor FROM watch_meeting_boundaries b
+                """SELECT DISTINCT b.id,b.cutoff_cursor FROM watch_meeting_boundaries b
                    JOIN watch_topic_episodes e ON e.boundary_id=b.id
                    WHERE b.broadcast_id=%s AND e.status='WAITING'""", (broadcast_id,),
             ).fetchall()
-            for (cutoff,) in boundaries:
-                utterances.extend(WatchLifecycleRepository(connection).utterances(broadcast_id, lifecycle_status, cutoff=cutoff))
+            lifecycle_repo = WatchLifecycleRepository(connection)
+            for cutoff in {lifecycle_repo.boundary_snapshot_cursor(key, cursor) for key, cursor in boundaries}:
+                utterances.extend(lifecycle_repo.utterances(broadcast_id, lifecycle_status, cutoff=cutoff))
             utterances = list({u['content_hash']: u for u in utterances}.values())
             if watched:
                 first_detection = connection.execute(
@@ -157,6 +192,8 @@ def process_available(
                 input_usd_per_million=input_usd_per_million,
                 output_usd_per_million=output_usd_per_million,
             )
+        if idle_ended is not None and lifecycle_status == "ENDED" and not (stats["requested"] or stats["saved"] or stats["failed"]):
+            idle_ended[broadcast_id] = (cursor, time.monotonic() + 30)
         totals["broadcasts"] += 1
         for key in ("eligible", "cached", "requested", "saved", "api_requests", "failed", "deferred"):
             totals[key] += stats[key]
@@ -178,6 +215,7 @@ def next_pool_tick(origin: float, interval: float, phase: float, now: float) -> 
 
 
 def run_pool_lane(settings, args, client, *, origin: float, phase: float) -> None:
+    idle_ended = {}
     next_run = origin + phase
     while True:
         delay = next_run - time.monotonic()
@@ -186,7 +224,7 @@ def run_pool_lane(settings, args, client, *, origin: float, phase: float) -> Non
         failed = False
         try:
             result = process_available(settings.database_url, client,
-                daily_limit=settings.openrouter_daily_limit, shared_pool=True)
+                daily_limit=settings.openrouter_daily_limit, shared_pool=True, idle_ended=idle_ended)
             if result['api_requests'] or result['failed']:
                 print(json.dumps({'event':'summary.pool','provider':client.provider,**result}),flush=True)
         except Exception as exc:
@@ -250,12 +288,14 @@ def main() -> None:
     monthly_credit_usd = summary_monthly_credit_usd(settings)
     input_price, output_price = summary_mistral_prices(settings)
     apply_migrations(settings.database_url)
+    idle_ended = {}
     last_report_at = 0.0
     while True:
         try:
             result = process_available(
                 settings.database_url, client,
                 daily_limit=daily_limit,
+                idle_ended=idle_ended,
                 monthly_credit_usd=monthly_credit_usd,
                 input_usd_per_million=input_price,
                 output_usd_per_million=output_price,

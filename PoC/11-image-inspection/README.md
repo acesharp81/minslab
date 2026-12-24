@@ -41,7 +41,7 @@ cd 11-image-inspection
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python scripts/bootstrap.py
-# .env에 키와 로그인 설정 입력
+# .env에 사용할 API 키 입력
 bash scripts/run.sh
 ```
 
@@ -49,14 +49,16 @@ bash scripts/run.sh
 
 한국어 원본 획 비교까지 사용하려면 `bash scripts/setup_ocr.sh`로 독립 OCR 환경을 설치하세요. 글자 형태 자산과 라이선스는 `rules/glyph-shapes/`에 동봉되어 있어 시스템 글꼴 설치 없이 사용합니다. OCR 환경이 없거나 자산 확인에 실패하면 기존 체크리스트 검사는 계속되며, 검사 상세에 획 대조 미완료가 표시됩니다.
 
-- `.env`: 실제 API 키·검토자/관리자 비밀번호·공용 사용량 인증. Git과 Docker 빌드·소스 ZIP에서 제외. 초기 생성 시 권한 0600.
+- `.env`에는 API 키, `SESSION_SECRET`, 공용 사용량 인증 정보를 보관합니다. Git과 Docker 빌드·소스 ZIP에서 제외하며 초기 생성 시 권한은 0600입니다.
 - `.env.example`: 키 없는 공유용 설정 예시.
-- `scripts/bootstrap.py`: 키나 기존 설정을 덮어쓰지 않고 빈 로그인 비밀번호와 세션 비밀만 생성.
+- `scripts/bootstrap.py`는 `SESSION_SECRET`이 비어 있을 때만 새 난수 키를 생성합니다.
 - 운영 서비스: `poc11.service`, 포트 `127.0.0.1:18110`. 공용 서버는 `/poc/image-inspection/`로 프록시하고 `/imgscan`을 연결.
-- 운영 MinsLab 관리자 세션은 서버 서명으로 연동됩니다. 독립 실행은 `.env`의 `ADMIN_PASSWORD` / `REVIEWER_PASSWORD`로 로그인합니다.
+- 홈페이지 `/admin`의 **췤미! 오늘의 비밀번호**에서 검토자 또는 관리자의 **보기**를 누릅니다. 선택한 비밀번호만 조회되며 30초 후, 탭을 숨길 때 또는 로그아웃할 때 화면에서 지워집니다. 복사한 값은 클립보드에 남습니다. 홈페이지 관리자는 기존처럼 서버 서명으로 췤미에 바로 입장할 수 있습니다. 췤미 자체 로그인은 홈페이지 권한이나 비밀번호 조회 권한을 부여하지 않습니다.
+- **독립 실행** 시 서버 운영자는 췤미 폴더의 대화형 터미널에서 `.venv/bin/python -m app.daily_access reviewer` 또는 `.venv/bin/python -m app.daily_access admin`으로 해당 역할만 확인합니다. Docker는 `docker compose exec image-inspection python -m app.daily_access reviewer`처럼 실행합니다.
+- 일일 비밀번호는 `SESSION_SECRET`과 한국 날짜·역할을 HMAC-SHA256에 입력해 16자로 생성합니다. 같은 날에는 재시작 후에도 동일하며 평문을 저장하지 않습니다. 기존 `ADMIN_PASSWORD`와 `REVIEWER_PASSWORD`는 사용하지 않습니다. 키가 없으면 역할별 로그인이 차단됩니다.
 - 분석 실행은 관리자 전용입니다. 검토자는 기존 결과·이미지·검사 버전·보고서를 확인하고 검토 의견을 저장할 수 있지만, 그림 읽기·분석·재분석·선택/영역 재검사·샘플 실행은 할 수 없습니다. 화면과 실행 API 양쪽에서 제한합니다.
 - 운영 사이트에서 췤미!의 로그아웃을 누르면 췤미! 세션과 현재 브라우저의 MinsLab 공통 관리자 세션을 함께 종료합니다. 독립 설치는 췤미! 세션만 종료합니다. 종료 확인 후 화면을 새로 불러와 이전 검수·편집 내용을 지웁니다.
-- `.env` 암호 변경은 서비스 재시작 후 적용됩니다(`sudo systemctl restart poc11.service`). 진행 중인 검사 종료 후 재시작하세요. 기존 로그인 세션은 암호 변경만으로 종료되지 않으므로 새 암호 확인은 로그아웃한 뒤 진행합니다.
+- 췤미 자체 세션은 최대 8시간이며 한국 시간 자정에 이전 비밀번호와 함께 만료됩니다. 전환 전 자체 세션도 무효화됩니다. 긴급 교체가 필요하면 검사가 끝난 뒤 췤미의 `SESSION_SECRET`을 새 난수 키로 바꾸고 `poc11.service`를 재시작합니다. 홈페이지 프록시와 췤미가 같은 키를 사용해야 합니다.
 
 ## API 키와 두 단계 모델 선택
 

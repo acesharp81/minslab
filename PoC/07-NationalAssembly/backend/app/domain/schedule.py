@@ -66,7 +66,8 @@ def _parse_date(value: str | None) -> date:
 
 def _parse_time(value: str) -> time:
     try:
-        return time.fromisoformat(value)
+        hour, rest = value.split(":", 1)
+        return time.fromisoformat(f"{hour.zfill(2)}:{rest}")
     except ValueError as exc:
         raise ValueError(f"invalid SCH_TM component: {value!r}") from exc
 

@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
-import threading
+import os
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from http.client import HTTPException
 from pathlib import Path
 from urllib import error, parse, request
 
 from env_utils import env_first, load_project_env
 
-
 load_project_env()
 
 APP_DIR = Path(__file__).resolve().parent
 LOCAL_HISTORY_PATH = APP_DIR / "data" / "chat_history.json"
-_LOCAL_LOCK = threading.Lock()
+REMOTE_WARNING = "remote_unavailable"
 
 
 def is_configured():
@@ -58,27 +61,56 @@ def _request(method, path, payload=None, prefer=None):
         method=method,
     )
     try:
-        with request.urlopen(req, timeout=10) as response:
+        with request.urlopen(req, timeout=4) as response:
             body = response.read()
-            return json.loads(body.decode("utf-8")) if body else None
+            rows = json.loads(body.decode("utf-8")) if body else None
+            if method != "DELETE" and (
+                not isinstance(rows, list)
+                or not all(isinstance(row, dict) and row.get("id") for row in rows)
+                or (method == "POST" and not rows)
+            ):
+                raise RuntimeError("Invalid history response")
+            return rows
     except error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Supabase {exc.code}: {detail}") from exc
+        exc.close()
+        raise RuntimeError(f"Supabase HTTP {exc.code}") from exc
+    except (OSError, HTTPException, ValueError) as exc:
+        # URLError (including DNS), timeouts, incomplete reads and non-JSON gateway replies.
+        raise RuntimeError("History storage unavailable") from exc
+
+
+@contextmanager
+def _local_writer():
+    LOCAL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOCAL_HISTORY_PATH.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _read_local_records() -> list[dict]:
-    if not LOCAL_HISTORY_PATH.exists():
-        return []
     try:
         data = json.loads(LOCAL_HISTORY_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return []
-    return data if isinstance(data, list) else []
+    except ValueError as exc:
+        raise RuntimeError("Unreadable local history") from exc
+    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+        raise RuntimeError("Invalid local history")
+    return data
 
 
 def _write_local_records(records: list[dict]) -> None:
-    LOCAL_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LOCAL_HISTORY_PATH.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
+    # A failed write must leave the old file intact. Replacement also makes reads atomic.
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=LOCAL_HISTORY_PATH.parent, delete=False
+    ) as temp:
+        try:
+            json.dump(records, temp, ensure_ascii=False)
+            temp.flush()
+            os.fsync(temp.fileno())
+            os.replace(temp.name, LOCAL_HISTORY_PATH)
+        finally:
+            Path(temp.name).unlink(missing_ok=True)
 
 
 def _owner_matches(record: dict, client_id: str, account_id: str | None = None) -> bool:
@@ -88,8 +120,7 @@ def _owner_matches(record: dict, client_id: str, account_id: str | None = None) 
 
 
 def _local_list_history(client_id: str, account_id: str | None = None) -> list[dict]:
-    with _LOCAL_LOCK:
-        records = [item for item in _read_local_records() if _owner_matches(item, client_id, account_id)]
+    records = [item for item in _read_local_records() if _owner_matches(item, client_id, account_id)]
     records.sort(key=lambda item: item.get("updated_at") or item.get("created_at") or "", reverse=True)
     return [
         {
@@ -118,9 +149,10 @@ def _local_save_history(record: dict) -> list[dict]:
         "messages": record.get("messages") or [],
         "updated_at": now,
     }
-    with _LOCAL_LOCK:
+    with _local_writer():
         records = _read_local_records()
-        existing = next((entry for entry in records if entry.get("id") == item["id"]), None)
+        existing = next((entry for entry in records if entry.get("id") == item["id"]
+                         and _owner_matches(entry, item["client_id"], item["account_id"])), None)
         if existing:
             created_at = existing.get("created_at") or now
             existing.clear()
@@ -165,35 +197,40 @@ def _remote_save_history(record: dict):
 
 
 def list_history(client_id: str, account_id: str | None = None) -> tuple[list[dict], str, str | None]:
-    if account_id:
-        return _local_list_history(client_id, account_id), "local", None
+    local_items = _local_list_history(client_id, account_id)
+    if account_id or not is_configured():
+        return local_items, "local", None
     try:
         remote_items = _remote_list_history(client_id)
-        local_items = _local_list_history(client_id)
-        merged = {str(item.get("id")): item for item in local_items if item.get("id")}
-        for item in remote_items:
-            if item.get("id"):
-                merged[str(item["id"])] = item
-        items = list(merged.values())
-        items.sort(key=lambda item: item.get("updated_at") or item.get("created_at") or "", reverse=True)
-        storage = "hybrid" if remote_items and local_items else ("supabase" if remote_items else "local")
-        return items[:50], storage, None
-    except RuntimeError as exc:
-        return _local_list_history(client_id), "local", str(exc)
+    except RuntimeError:
+        return local_items, "local", REMOTE_WARNING
+    # A snapshot saved during an outage can be newer than the remote copy.
+    def updated(item):
+        try:
+            return datetime.fromisoformat(item.get("updated_at") or item.get("created_at")).timestamp()
+        except (ValueError, TypeError, OverflowError):
+            return 0
+
+    merged = {}
+    for item in sorted(local_items + remote_items, key=updated, reverse=True):
+        if item.get("id"):
+            merged.setdefault(str(item["id"]), item)
+    storage = "hybrid" if remote_items and local_items else ("supabase" if remote_items else "local")
+    return list(merged.values())[:50], storage, None
 
 
 def save_history(record: dict) -> tuple[list[dict], str, str | None]:
-    if record.get("account_id"):
+    if record.get("account_id") or not is_configured():
         return _local_save_history(record), "local", None
     try:
         return _remote_save_history(record), "supabase", None
-    except RuntimeError as exc:
-        return _local_save_history(record), "local", str(exc)
+    except RuntimeError:
+        return _local_save_history(record), "local", REMOTE_WARNING
 
 
 def delete_history(history_id, client_id, account_id: str | None = None):
     if account_id:
-        with _LOCAL_LOCK:
+        with _local_writer():
             records = [item for item in _read_local_records() if not (item.get("id") == history_id and _owner_matches(item, client_id, account_id))]
             _write_local_records(records)
         return

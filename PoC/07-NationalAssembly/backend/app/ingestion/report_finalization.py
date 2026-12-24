@@ -208,23 +208,23 @@ def process_available(limit: int = 1) -> list[dict[str, Any]]:
     with connect(get_settings().database_url) as c:
         rows = c.execute("""SELECT b.broadcast_id FROM meeting_briefs b
             JOIN live_broadcasts live ON live.id=b.broadcast_id
+            JOIN meeting_brief_finalization_state f ON f.meeting_brief_id=b.id
             WHERE live.lifecycle_status='ENDED'
-              AND meeting_brief_payload(b.id,b.brief) ? 'finalization'
-              AND (meeting_brief_payload(b.id,b.brief)->'finalization'->>'status' <> 'COMPLETED'
-                OR (meeting_brief_payload(b.id,b.brief)->'finalization'->>'parent_review_status' IN ('READY','CACHED')
+              AND (f.state->>'status' <> 'COMPLETED'
+                OR (f.state->>'parent_review_status' IN ('READY','CACHED')
                     AND EXISTS (
                         SELECT 1 FROM meeting_topic_structures s
                         JOIN meeting_topic_structure_batches batch ON batch.structure_id=s.id
                         WHERE s.meeting_brief_id=b.id AND batch.status='READY'
                           AND batch.request_snapshot->>'profile'='structured-narrative/1.2'
                           AND batch.created_at > COALESCE(
-                              (meeting_brief_payload(b.id,b.brief)->'finalization'->>'updated_at')::timestamptz,
+                              (f.state->>'updated_at')::timestamptz,
                               b.generated_at))))
               AND NOT EXISTS(SELECT 1 FROM meeting_briefs newer WHERE newer.broadcast_id=b.broadcast_id
                   AND newer.provider <> 'deterministic' AND (newer.generated_at,newer.id)>(b.generated_at,b.id))
-              AND (COALESCE((meeting_brief_payload(b.id,b.brief)->'finalization'->>'retry_after')::timestamptz,'-infinity')<=now()
-                OR (%s AND meeting_brief_payload(b.id,b.brief)->'finalization'->>'phase'='FINALIZING'
-                    AND COALESCE(meeting_brief_payload(b.id,b.brief)->'finalization'->>'monthly_credit_policy','')<>%s))
-            ORDER BY COALESCE((meeting_brief_payload(b.id,b.brief)->'finalization'->>'updated_at')::timestamptz,b.generated_at),
+              AND (COALESCE((f.state->>'retry_after')::timestamptz,'-infinity')<=now()
+                OR (%s AND f.state->>'phase'='FINALIZING'
+                    AND COALESCE(f.state->>'monthly_credit_policy','')<>%s))
+            ORDER BY COALESCE((f.state->>'updated_at')::timestamptz,b.generated_at),
                      b.generated_at DESC LIMIT %s""", (get_settings().openai_monthly_credit_fallback_enabled, MONTHLY_CREDIT_POLICY, limit)).fetchall()
     return [process_one(row[0]) for row in rows]

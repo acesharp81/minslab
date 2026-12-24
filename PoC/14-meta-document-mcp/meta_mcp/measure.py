@@ -45,6 +45,9 @@ def group(rows):
                 "manual_additions",
                 "removals",
                 "reused",
+                "mapped",
+                "rechecked",
+                "suggested",
             )
         },
     }

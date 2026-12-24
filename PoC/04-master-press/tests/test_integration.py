@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import tempfile
 import unittest
 from unittest import mock
@@ -16,7 +15,8 @@ os.environ["SUPABASE2_URL"] = ""
 os.environ["SUPABASE2_SERVICE_ROLE_KEY"] = ""
 
 import main
-from admin_auth import SESSION_COOKIE
+from admin_auth import AdminAuth, SESSION_COOKIE
+from portfolio_loader import load_poc_projects
 
 
 def case_payload(index: int = 1) -> dict:
@@ -76,6 +76,11 @@ async def call_app(path: str, method: str = "GET", payload: dict | None = None, 
 
 
 class MainIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(main, "ADMIN_AUTH", AdminAuth(password="test", secret="test")))
+        self.enterContext(mock.patch.object(main, "MASTER_PRESS_PAUSE_FILE", Path(TEMP_DIR.name) / "PAUSED"))
+        self.enterContext(mock.patch.object(main, "MASTER_PRESS_PAUSED", False))
+
     def test_static_dashboard_and_project_registration(self):
         status, _headers, body = asyncio.run(call_app("/poc/master-press/"))
         self.assertEqual(status, 200)
@@ -179,13 +184,11 @@ class MainIntegrationTests(unittest.TestCase):
                  .read_text(encoding="utf-8"))
         self.assertIn("OnCalendar=*-*-* 12:05:00", timer)
         self.assertNotIn("OnCalendar=*-*-* 12:00:00", timer)
-        renderer_order = re.search(
-            r"function renderMoisKmsLab\(p\)\{.*?\n    \}\n\n    function renderMasterPressLab\(p\)\{.*?"
-            r"\n    \}\n\n    function renderMultiAgentHarnessLab\(p\)\{",
-            homepage,
-            re.S,
-        )
-        self.assertIsNotNone(renderer_order, "AI 언론동향 비서 렌더러가 다른 렌더러 안에 중첩됐습니다.")
+        # The current catalog retains this paused project's documentation only.
+        entry = next(p for p in load_poc_projects() if p["id"] == "master-press")
+        self.assertEqual(entry["lifecycle"], "paused")
+        self.assertTrue(entry["definition_only"])
+        self.assertFalse(entry.get("app_path"))
 
     def test_unsubscribe_oauth_callback_returns_to_signup(self):
         module = type("Module", (), {

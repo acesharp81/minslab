@@ -192,34 +192,25 @@ class ScheduleRepository:
     ) -> list[dict[str, Any]]:
         rows = self.connection.execute(
             """
-            SELECT latest.id, latest.meeting_id, latest.schedule_kind,
-                   latest.title, latest.scheduled_date, latest.start_time,
-                   latest.end_time, latest.time_text, latest.meeting_type,
-                   latest.committee_name, latest.session_text,
-                   latest.meeting_order_text, latest.host_name, latest.place,
-                   latest.is_target_committee, latest.authority_status,
-                   latest.reconciliation_status, latest.source_url,
-                   latest.retrieved_at, latest.content_hash,
-                   latest.parser_version, latest.official_data
-            FROM (
-                SELECT DISTINCT ON (se.source_record_key)
-                       se.id, se.meeting_id, se.schedule_kind, se.title,
-                       se.scheduled_date, se.start_time, se.end_time,
-                       se.time_text, se.meeting_type, se.committee_name,
-                       se.session_text, se.meeting_order_text, se.host_name,
-                       se.place, se.is_target_committee, se.authority_status,
-                       se.reconciliation_status, sdv.source_url,
-                       sdv.retrieved_at, sdv.content_hash, sdv.parser_version,
-                       se.official_data
+            WITH chosen AS MATERIALIZED (
+                SELECT DISTINCT ON (se.source_record_key) se.id
                 FROM schedule_entries se
-                JOIN source_document_versions sdv
-                  ON sdv.id = se.source_document_version_id
+                JOIN source_document_versions sdv ON sdv.id = se.source_document_version_id
                 WHERE se.scheduled_date BETWEEN %s AND %s
-                ORDER BY se.source_record_key, sdv.retrieved_at DESC,
-                         se.created_at DESC
-            ) latest
-            ORDER BY latest.scheduled_date,
-                     latest.start_time NULLS LAST, latest.title
+                ORDER BY se.source_record_key, sdv.retrieved_at DESC, se.created_at DESC
+            )
+            SELECT se.id, se.meeting_id, se.schedule_kind, se.title,
+                   se.scheduled_date, se.start_time, se.end_time,
+                   se.time_text, se.meeting_type, se.committee_name,
+                   se.session_text, se.meeting_order_text, se.host_name,
+                   se.place, se.is_target_committee, se.authority_status,
+                   se.reconciliation_status, sdv.source_url,
+                   sdv.retrieved_at, sdv.content_hash, sdv.parser_version,
+                   se.official_data
+            FROM chosen
+            JOIN schedule_entries se ON se.id = chosen.id
+            JOIN source_document_versions sdv ON sdv.id = se.source_document_version_id
+            ORDER BY se.scheduled_date, se.start_time NULLS LAST, se.title
             """,
             (start_date, end_date),
         ).fetchall()

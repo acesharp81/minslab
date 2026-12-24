@@ -1,0 +1,17 @@
+[Unit]
+Description=PoC7 private runtime counters and backup checks
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/poc07-runtime-metrics
+Environment=LC_ALL=C
+UMask=0077
+StateDirectory=poc07-metrics
+StateDirectoryMode=0700
+TimeoutStartSec=90
+Nice=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

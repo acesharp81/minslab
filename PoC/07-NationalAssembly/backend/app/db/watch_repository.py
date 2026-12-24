@@ -503,6 +503,8 @@ class WatchRepository:
                 "READY": "READY_WITH_LLM",
             }
             item["summary_status"] = state_labels.get(latest[0], "READY_WITHOUT_LLM")
+            if latest[0] == "READY" and latest[5] == "local-citations":
+                item["summary_status"] = "READY_WITHOUT_LLM"
             if latest_ready:
                 display_summary, display_claims = normalize_watch_briefing_presentation(
                     latest_ready[1], latest_ready[2],
@@ -604,23 +606,26 @@ class WatchRepository:
 
     def rebuild_bundle_matches(self, broadcast_id: uuid.UUID) -> int:
         """Project fast detections into consecutive-speaker utterance evidence."""
+        from .caption_policy import transcript_source
         segment_rows = self.connection.execute(
-            """
-            SELECT DISTINCT ON (segment.id)
-                   segment.id, revision.id, segment.broadcast_id,
+            f"""
+            SELECT segment.id, revision.id, segment.broadcast_id,
                    revision.event_cursor, revision.text, revision.speaker_label,
-                   revision.is_final, revision.received_at
-            FROM transcript_segments segment
-            JOIN transcript_segment_revisions revision ON revision.segment_id = segment.id
-            WHERE segment.broadcast_id = %s
-            ORDER BY segment.id, revision.event_cursor DESC
+                   revision.is_final, revision.received_at, segment.source_segment_id
+            FROM transcript_segments segment JOIN live_broadcasts b ON b.id=segment.broadcast_id
+            JOIN LATERAL (
+                SELECT r.* FROM transcript_segment_revisions r WHERE r.segment_id=segment.id
+                ORDER BY r.event_cursor DESC LIMIT 1
+            ) revision ON true
+            WHERE segment.broadcast_id = %s AND {transcript_source('b', 'segment')}
+            ORDER BY segment.id
             """,
             (broadcast_id,),
         ).fetchall()
         segments = [dict(zip(
             (
                 "segment_id", "revision_id", "broadcast_id", "cursor", "text",
-                "speaker_label", "is_final", "received_at",
+                "speaker_label", "is_final", "received_at", "source_segment_id",
             ),
             row,
             strict=True,
@@ -632,50 +637,59 @@ class WatchRepository:
             "SELECT id, rule_id FROM watch_sessions WHERE broadcast_id = %s",
             (broadcast_id,),
         ).fetchall()
+        from .watch_reuse import bulk_projection, identical, stored_matches
+        projections = bulk_projection(self.connection, broadcast_id, session_rows, utterances)
+        previous = stored_matches(self.connection, broadcast_id)
         total = 0
         for session_id, rule_id in session_rows:
-            detections = self.connection.execute(
-                """
-                SELECT event.id, event.segment_id, event.revision_id,
-                       event.matched_term, event.detected_at
-                FROM watch_detection_events event
-                WHERE event.rule_id = %s AND event.broadcast_id = %s
-                ORDER BY event.detected_at, event.id
-                """,
-                (rule_id, broadcast_id),
-            ).fetchall()
-            by_segment = {
-                str(row[1]): {
-                    "event_id": row[0], "segment_id": row[1], "revision_id": row[2],
-                    "matched_term": row[3], "matched_at": row[4],
-                }
-                for row in detections
-            }
-            self.connection.execute("DELETE FROM watch_matches WHERE session_id = %s", (session_id,))
-            session_count = 0
-            for utterance in utterances:
-                detected = next((
-                    by_segment.get(str(segment_id))
-                    for segment_id in utterance.get("segment_ids") or []
-                    if by_segment.get(str(segment_id))
-                ), None)
-                if detected is None:
-                    continue
-                self.connection.execute(
+            if projections is not None:
+                projected = projections[session_id]
+            else:
+                detections = self.connection.execute(
                     """
-                    INSERT INTO watch_matches (
-                        id, session_id, detection_event_id, segment_id, revision_id,
-                        speaker_label, excerpt, matched_term, matched_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    SELECT event.id, event.segment_id, event.revision_id,
+                           event.matched_term, event.detected_at
+                    FROM watch_detection_events event
+                    WHERE event.rule_id = %s AND event.broadcast_id = %s
+                    ORDER BY event.detected_at, event.id
                     """,
-                    (
-                        uuid.uuid4(), session_id, detected["event_id"],
-                        detected["segment_id"], detected["revision_id"],
+                    (rule_id, broadcast_id),
+                ).fetchall()
+                by_segment = {
+                    str(row[1]): {
+                        "event_id": row[0], "segment_id": row[1], "revision_id": row[2],
+                        "matched_term": row[3], "matched_at": row[4],
+                    }
+                    for row in detections
+                }
+                projected = []
+                for utterance in utterances:
+                    detected = next((
+                        by_segment.get(str(segment_id))
+                        for segment_id in utterance.get("segment_ids") or []
+                        if by_segment.get(str(segment_id))
+                    ), None)
+                    if detected is None:
+                        continue
+                    projected.append((
+                        detected["event_id"], detected["segment_id"], detected["revision_id"],
                         utterance.get("speaker_label"), utterance["text"],
                         detected["matched_term"], detected["matched_at"],
-                    ),
-                )
-                session_count += 1
+                    ))
+            session_count = len(projected)
+            if not identical(previous.get(session_id), projected):
+                # Replace the complete session if any evidence changed. Keep
+                # the original session debounce timestamp update in both paths.
+                self.connection.execute("DELETE FROM watch_matches WHERE session_id = %s", (session_id,))
+                for row in projected:
+                    self.connection.execute(
+                        """
+                        INSERT INTO watch_matches (
+                            id, session_id, detection_event_id, segment_id, revision_id,
+                            speaker_label, excerpt, matched_term, matched_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """, (uuid.uuid4(), session_id, *row),
+                    )
             self.connection.execute(
                 """
                 UPDATE watch_sessions SET match_count = %s, updated_at = now()

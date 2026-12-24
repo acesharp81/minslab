@@ -107,3 +107,17 @@ def test_corrected_summary_must_not_keep_stale_completed_parent_review():
 
 def test_legacy_completion_does_not_trigger_unrequested_bulk_regeneration():
     assert completed_review_is_current({'status': 'COMPLETED'}, structure())
+
+
+def test_candidate_scan_only_reads_progress_table(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import MagicMock
+    from app.ingestion import report_finalization as worker
+    connection = MagicMock()
+    connection.execute.return_value.fetchall.return_value = []
+    monkeypatch.setattr(worker, 'connect', lambda *a: nullcontext(connection))
+    assert worker.process_available() == []
+    sql = connection.execute.call_args.args[0]
+    assert 'JOIN meeting_brief_finalization_state' in sql
+    assert 'meeting_brief_payload(' not in sql
+    assert 'retry_after' in sql and 'parent_review_status' in sql

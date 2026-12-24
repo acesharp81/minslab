@@ -1,0 +1,14 @@
+#collection-cutoff {
+  display: block; width: 100%; padding: 9px 6px; border: 0;
+  color: #174a3e; background: #e2f1e8; font-size: 13px; font-weight: 650;
+}
+#collection-notice {
+  width: min(430px, 92vw); color: #102d2b; background: white; padding: 26px;
+  border: 0; border-radius: 18px; word-break: keep-all;
+}
+#collection-notice h2 {font-size: clamp(19px, 5vw, 23px); margin: 12px 0}
+#collection-notice p {font-size: 16px; line-height: 1.7; color: #48615a; margin: 16px 0 24px}
+#collection-notice button {
+  width: 100%; padding: 13px; border: 0; border-radius: 10px; background: #12483e;
+  font-size: 16px; font-weight: 700; color: white;
+}

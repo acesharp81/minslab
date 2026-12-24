@@ -55,3 +55,26 @@ def test_invalid_response_keeps_previous_groups_and_defers(monkeypatch):
     assert worker.process_one(BID)['status']=='RETRY_WAIT'
     repo.save.assert_not_called()
     assert worker.process_one(BID)['status']=='RETRY_WAIT'
+
+
+def test_live_versions_parallel_dedupe_and_late_results(monkeypatch):
+    from concurrent.futures import Future
+    monkeypatch.setattr(worker, '_retry_after', {})
+    running, done, submitted = {}, {}, []
+    def submit(fn, bid):
+        submitted.append(bid)
+        return Future()
+    pool = SimpleNamespace(submit=submit)
+    versions = {str(i):(1,1) for i in range(4)}
+    worker._live_tick(pool, running, done, versions)
+    worker._live_tick(pool, running, done, versions)
+    assert len(submitted) == 4
+    versions['2'] = (2,2)
+    running['1'][1].set_result(dict(status='CACHED'))
+    running['2'][1].set_result(dict(status='CLASSIFIED', processed=1))
+    running['3'][1].set_result(dict(status='CLASSIFIED', processed=1, pending_in_batch=1))
+    worker._live_tick(pool, running, done, versions)
+    assert submitted[4:] == ['2','3']
+    assert set(running) == {'0','2','3'}
+    worker._live_tick(pool, running, done, {})
+    assert not done

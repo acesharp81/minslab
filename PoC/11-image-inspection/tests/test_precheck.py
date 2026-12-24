@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from app import precheck as p,verification
 from app.config import Settings
+from app.daily_access import today_password
 from app.rules import PACK
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -80,9 +81,9 @@ def test_pdf_and_page_are_authenticated_and_snapshot_uses_registered_document(tm
     from app.main import create_app
     raw=b'%PDF-1.7\nsynthetic test source\n%%EOF'
     item=copy.deepcopy(CATALOG['items'][4]);item['source_sha256']=hashlib.sha256(raw).hexdigest()
-    settings=Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'test','REVIEWER_PASSWORD':'review','SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'false'})
+    settings=Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret','EXTERNAL_API_ENABLED':'false'})
     with TestClient(create_app(settings)) as c:
-        c.post('/api/login',json={'role':'admin','password':'test'})
+        c.post('/api/login',json={'role':'admin','password':today_password(c.app.state.settings,'admin')})
         body=dict(name='사전점검 태극기 참고',kind=p.KIND,issuer='내부 참고',official_url='',content=json.dumps(item,ensure_ascii=False),parent_ids=item['parent_ids'],version='test')
         response=c.post('/api/references',json=body);assert response.status_code==200
         ref=response.json();url='/api/references/'+ref['id']+'/document'

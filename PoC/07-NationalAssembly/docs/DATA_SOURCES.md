@@ -159,3 +159,11 @@
 ### 2026-11-06 공식 VOD 누락 구간 복원
 공식 live_play.qlink의 player.do JavaScript에서 사용하는 movie.do의 movieInfo/fileInfo를 실제 확인했습니다. 439회 12차 본회의 파일 676599/676654/676711의 realTime, 재생시간, filePath를 대조했습니다. smiList 응답은 비어 있고 sami=0이므로 공개 VOD 음성으로 복원했습니다. 원본 API 응답은 evidence/CAPTION_RECOVERY_CONTEXT_20261106에 보존합니다.
 음성 및 전사 응답은 RawStore에 저장하며 source_type=assembly_vod_recovery_transcription으로 추적합니다. AI 전사는 OFFICIAL로 승격하지 않습니다. VOD 시계와 채널 수신 시계에는 수초 차이가 있을 수 있어 경계의 완전한 무누락은 보장하지 않습니다.
+
+## 2026-12-14 공개 HLS 음성 보완
+
+국회와 KTV의 공개 방송에서 수집한 음성만 사용합니다. 국회 일반·AI 공식 송출 자막은 `assembly_caption_message` 수신 기록을 기준으로 합니다. 외부 전사 결과는 `ai_audio_transcription` 또는 수동 복원의 `assembly_quick_vod_transcription`으로 구분합니다. 전사 제공사·모델, 음성 해시와 발언별 시각을 기록합니다. 발언자가 확인되지 않은 경우 실명을 추정하지 않습니다.
+
+- [Gemini Transcribe](https://aistudio.google.com/docs/transcribe) 한국어, 화자 분리와 단어별 시간
+- [Groq Speech to Text](https://console.groq.com/docs/speech-to-text) 한국어 Whisper large v3
+- [Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/) 선택적 Whisper large v3 turbo

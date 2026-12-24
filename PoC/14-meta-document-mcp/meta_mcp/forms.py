@@ -16,6 +16,7 @@ from .evidence import _READERS, ROOT, clean
 from .metadata import MAX_SPANS, check_rules, defaults, recommend
 from .package import (
     MANIFEST,
+    OUTPUT_MARK,
     SLOT,
     DocumentError,
     pack,
@@ -100,7 +101,7 @@ def set_spec(parts, spec=None):
     """Clear descriptive metadata. Keep instructions in the form only, never in the final document."""
     tree, meta = manifest(parts)
     for node in list(meta):
-        if node.get("name") == META_NAME:
+        if node.get("name") in (META_NAME, OUTPUT_MARK):
             meta.remove(node)
         elif (
             isinstance(node.tag, str)

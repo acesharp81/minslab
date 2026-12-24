@@ -20,6 +20,7 @@ const assemblyTranscriptState = {
   nodes: new Map(),
   segments: new Map(),
   cachedSummaries: new Map(),
+  topicTurns: [],
   meetingSessions: [],
   expanded: false,
   expandedMode: null,
@@ -379,6 +380,7 @@ function stopAssemblyTranscript() {
   assemblyTranscriptState.nodes.clear();
   assemblyTranscriptState.segments.clear();
   assemblyTranscriptState.cachedSummaries.clear();
+  assemblyTranscriptState.topicTurns = [];
   assemblyTranscriptState.meetingSessions = [];
   assemblyTranscriptState.broadcastId = "";
 }
@@ -416,7 +418,17 @@ function groupTranscriptSegments(items = [...assemblyTranscriptState.segments.va
       && previous
       && previous.broadcast_id === item.broadcast_id;
     const effectiveSourceLabel = transientUnknown ? previous.source_speaker_label : sourceLabel;
-    const merge = previous
+    const elapsed = previous ? new Date(item.received_at) - new Date(previous.start_at) : 0;
+    const gap = previous ? new Date(item.received_at) - new Date(previous.received_at) : 0;
+    // Keep these boundaries identical to group_transcript_segments on deltas.
+    const source = String(item.source_segment_id || "");
+    const split = previous && new Date(item.received_at) >= new Date("2026-12-21T15:00:00Z")
+      && !source.startsWith("stt-") && (
+        (source.startsWith("smi-") && item.text.trim().startsWith("-"))
+        || elapsed >= 180000 || previous.text.length >= 1200
+        || (elapsed >= 120000 && /[.?!다요…]$/u.test(previous.text))
+      );
+    const merge = previous && !split && !(gap > 300000)
       && previous.broadcast_id === item.broadcast_id
       && previous.source_speaker_label === effectiveSourceLabel;
     if (!merge) {
@@ -434,7 +446,6 @@ function groupTranscriptSegments(items = [...assemblyTranscriptState.segments.va
       continue;
     }
     previous.text = `${previous.text} ${String(item.text).trim()}`.trim();
-    previous.summary = summarizeUtterance(previous.text);
     previous.received_at = item.received_at;
     previous.cursor = item.cursor;
     previous.segment_ids.push(item.segment_id);
@@ -444,6 +455,7 @@ function groupTranscriptSegments(items = [...assemblyTranscriptState.segments.va
       previous.official_reconciliation = item.official_reconciliation;
     }
   }
+  for (const group of groups) group.summary = summarizeUtterance(group.text);
   return groups;
 }
 
@@ -469,9 +481,88 @@ function normalizePreparedTranscriptGroups(preparedGroups = []) {
     ));
 }
 
+function transcriptParagraphs(items) {
+  const rows = [];
+  const ordered = [...items].filter((s) => String(s.text || "").trim())
+    .sort((a,b) => new Date(a.received_at) - new Date(b.received_at)
+      || Number(a.cursor || 0) - Number(b.cursor || 0));
+  for (const s of ordered) {
+    const prev = rows.at(-1);
+    const stt = String(s.source_segment_id || "").startsWith("stt-");
+    const speaker = s.speaker_label && !/^(?:화자 미확인|발언자 확인 중|chunk-|화자 -?\d+)/u.test(s.speaker_label)
+      ? s.speaker_label : "";
+    const text = s.text.trim();
+    // Short, readable paragraphs in source order, independent of model turns.
+    if (!prev || prev.broadcast !== s.broadcast_id || prev.stt !== stt
+        || prev.speaker !== speaker || prev.sourceSpeaker !== s.source_speaker_label
+        || new Date(s.received_at) - new Date(prev.start) >= 35000
+        || text.startsWith("-") || prev.text.length >= 220
+        || (prev.text.length >= 85 && /[.?!…]$/u.test(prev.text))) {
+      rows.push({ broadcast: s.broadcast_id, speaker, sourceSpeaker: s.source_speaker_label,
+        stt, start: s.received_at, ids: [s.segment_id], text, final: s.is_final });
+    } else {
+      prev.text += " " + text;
+      prev.ids.push(s.segment_id);
+      prev.final = prev.final && s.is_final;
+    }
+  }
+  return rows;
+}
+
+function renderLiveTranscript(lines) {
+  const rows = transcriptParagraphs(assemblyTranscriptState.segments.values());
+  const heading = lines.closest(".raw-transcript")?.querySelector(".raw-transcript-heading");
+  if (heading) heading.textContent = "실시간 발언 전체";
+  const nodes = assemblyTranscriptState.nodes;
+  const previousTop = lines.scrollTop;
+  const kept = new Map();
+  let next = lines.firstElementChild;
+  for (const row of rows) {
+    let line = nodes.get(row.ids[0]);
+    if (!line || line.dataset.first !== String(row.ids[0])) {
+      line = magazineElement("div", "transcript-line transcript-verbatim", "");
+      line.dataset.first = String(row.ids[0]);
+      const body = magazineElement("div", "transcript-body", "");
+      body.append(magazineElement("small", "transcript-origin", ""), magazineElement("p", "transcript-text", ""));
+      line.append(body, magazineElement("time", "transcript-time", ""));
+    }
+    if (line !== next) lines.insertBefore(line, next);
+    next = line.nextElementSibling;
+    for (const id of row.ids) kept.set(id, line);
+    const origin = line.querySelector(".transcript-origin");
+    const label = [row.speaker, row.stt ? "음성 인식 · 미확인" : ""].filter(Boolean).join(" · ");
+    if (origin.textContent !== label) origin.textContent = label;
+    origin.hidden = !label;
+    const body = line.querySelector(".transcript-text");
+    if (body.textContent !== row.text) body.textContent = row.text;
+    const time = line.querySelector("time");
+    if (time.dateTime !== row.start) {
+      const stamp = new Date(row.start);
+      time.dateTime = row.start || "";
+      time.textContent = Number.isNaN(stamp.valueOf()) ? "" : stamp.toLocaleTimeString("ko-KR",
+        { timeZone: "Asia/Seoul", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    }
+    line.classList.toggle("is-final", Boolean(row.final));
+    line.classList.toggle("is-latest", row === rows.at(-1));
+  }
+  while (next) {
+    const old = next;
+    next = next.nextElementSibling;
+    old.remove();
+  }
+  assemblyTranscriptState.nodes = kept;
+  if (!rows.length) lines.append(magazineElement("p", "transcript-waiting", "저장된 자막을 기다리고 있습니다."));
+  if (assemblyTranscriptState.followLatest) scrollTranscriptToLatest(lines);
+  else {
+    lines.scrollTop = previousTop;
+    updateTranscriptScrollRange(lines);
+  }
+}
+
 function renderTranscriptGroups(groups = groupTranscriptSegments()) {
   const lines = document.querySelector("#assemblyTranscriptLines");
   if (!lines) return;
+  if (lines.closest(".raw-transcript.is-live")) return renderLiveTranscript(lines);
   const previousScrollTop = lines.scrollTop;
   const expandedOriginalIds = new Set(
     [...assemblyTranscriptState.nodes.entries()]
@@ -542,6 +633,7 @@ function scrollTranscriptToLatest(lines, behavior = "auto") {
   assemblyTranscriptState.followLatest = true;
   assemblyTranscriptState.autoScrolling = true;
   const move = () => {
+    if (!assemblyTranscriptState.followLatest || !lines.isConnected) return;
     const target = Math.max(0, lines.scrollHeight - lines.clientHeight);
     if (behavior === "auto") lines.scrollTop = target;
     else lines.scrollTo({ top: target, behavior });
@@ -887,7 +979,8 @@ function renderLiveInsights(container = document.querySelector("#assemblyLiveIns
   const compactMode = ["LIVE", "EXECUTIVE_LIVE", "POST_PROCESSING"].includes(
     assemblyTranscriptState.expandedMode,
   );
-  const preparedItems = Array.isArray(segmentItems) ? [...segmentItems] : segmentItems;
+  if (Array.isArray(segmentItems)) assemblyTranscriptState.topicTurns = segmentItems;
+  const preparedItems = segmentItems ?? assemblyTranscriptState.topicTurns;
   const latestItem = Array.isArray(preparedItems) ? preparedItems.at(-1) : null;
   const completedItems = compactMode
     && latestItem?.lifecycle_status === "LIVE"
@@ -1053,7 +1146,7 @@ function renderCompactLiveInsights(container, allGroups, segmentItems = null) {
     magazineElement("span", "provisional-label", "실시간 초안 · 잠정"),
     magazineElement("span", "", meetingSessions.length
       ? `세션 ${meetingSessions.length}회 · 중간정리 ${checkpointedSessions}회`
-      : "화자 전환 시 갱신"),
+      : "발언 순서에 따라 갱신"),
   );
   identity.append(
     labels,
@@ -1061,7 +1154,7 @@ function renderCompactLiveInsights(container, allGroups, segmentItems = null) {
     magazineElement(
       "p", "", groups.length
         ? `${utteranceCount.toLocaleString("ko-KR")}개 확정 발언 묶음을 주제와 과제로 정리했습니다. 방송 종료 후 전체 분석을 거쳐 비공식 보고서로 확정됩니다.`
-        : "첫 화자 발언이 끝나면 주제와 과제를 이 보고서 형식으로 누적합니다.",
+        : "발언을 분석해 주요 논의와 과제를 정리합니다.",
     ),
   );
   const metrics = magazineElement("dl", "meeting-brief-metrics", "");
@@ -1111,7 +1204,7 @@ function renderCompactLiveInsights(container, allGroups, segmentItems = null) {
       "p", "meeting-result-empty",
       allGroups.length
         ? "입력한 키워드와 일치하는 주제·과제·발언이 없습니다."
-        : "화자가 전환되어 첫 발언 묶음이 닫히면 요약된 논의 주제와 도출 과제가 나타납니다.",
+        : "첫 발언 분석이 끝나면 주제별 요약과 과제가 나타납니다.",
     ));
     if (report.parentElement !== container) container.append(report);
     return;
@@ -1196,7 +1289,16 @@ function renderCompactLiveInsights(container, allGroups, segmentItems = null) {
     ));
     cardHead.append(cardTitle, evidenceButton);
     const points = magazineElement("div", "meeting-speaker-points", "");
-    for (const entry of entries.slice(-3)) {
+    const distinct = new Map();
+    for (const entry of entries) {
+      const key = entry.draftRole + " " + entry.summary.trim().replace(/\s+/gu, " ");
+      const sources = distinct.get(key) || [];
+      sources.push(entry);
+      distinct.delete(key);
+      distinct.set(key, sources);
+    }
+    for (const sources of [...distinct.values()].slice(-3)) {
+      const entry = sources.at(-1);
       const point = magazineElement("button", "", "");
       point.type = "button";
       point.append(
@@ -1205,7 +1307,7 @@ function renderCompactLiveInsights(container, allGroups, segmentItems = null) {
         magazineElement("i", "", "발언 확인"),
       );
       point.addEventListener("click", () => openLiveDraftEvidenceDialog(
-        group.topic, [entry], entry.draftRole + " · 원문 발언",
+        group.topic, sources, entry.draftRole + " · 원문 발언",
       ));
       points.append(point);
     }
@@ -1469,11 +1571,11 @@ function renderTranscriptShell(liveItems, mode = "LIVE") {
   raw.className = `raw-transcript${reviewMode ? " is-review" : " is-live"}`;
   if (reviewMode) raw.open = true;
   const summary = magazineElement(reviewMode ? "summary" : "div", "raw-transcript-heading", reviewMode
-    ? "발언 묶음별 요약 + 원문" : "실시간 자막 + 발언 묶음별 요약");
+    ? "발언 묶음별 요약 + 원문" : "실시간 발언 전체");
   const lines = magazineElement("div", "transcript-lines", "");
   lines.id = "assemblyTranscriptLines";
   lines.setAttribute("aria-live", "polite");
-  lines.setAttribute("aria-label", "최신 자막으로 자동 이동하는 실시간 발언 묶음");
+  lines.setAttribute("aria-label", reviewMode ? "발언 묶음별 요약과 원문" : "실시간 발언 전체");
   lines.append(magazineElement("p", "transcript-waiting", "저장된 자막을 불러오는 중입니다."));
   raw.append(summary);
   bindTranscriptScrollControls(raw, lines);
@@ -3692,9 +3794,20 @@ function expandPostProcessingBroadcast(item, row) {
 }
 
 function applyTranscriptItems(items, preparedGroups = [], options = {}) {
+  if (!items.length && !preparedGroups.length && options.detectTransition !== false) return;
   const previousActiveUtteranceId = assemblyTranscriptState.lastActiveUtteranceId;
+  const segments = assemblyTranscriptState.segments;
+  if (preparedGroups.length) {
+    // A snapshot supersedes earlier fallback audio, but a newer delta wins.
+    const incoming = new Set(items.map((s) => s.segment_id));
+    const cutoff = items.reduce((max, s) => Math.max(max, Number(s.cursor || 0)), 0);
+    for (const [id, prior] of segments) {
+      if (!incoming.has(id) && Number(prior.cursor || 0) <= cutoff) segments.delete(id);
+    }
+  }
   let activeSourceRevision = "";
   for (const item of items) {
+    if (Number(segments.get(item.segment_id)?.cursor || 0) > Number(item.cursor || 0)) continue;
     const parentId = String(item.source_parent_segment_id || "");
     const sourceRevision = parentId ? `${parentId}:${item.cursor}` : "";
     if (parentId && sourceRevision !== activeSourceRevision) {
@@ -3711,8 +3824,10 @@ function applyTranscriptItems(items, preparedGroups = [], options = {}) {
     assemblyTranscriptState.segments.set(item.segment_id, item);
   }
   for (const group of preparedGroups) {
+    if (group.summary_kind !== "AI_CACHED") assemblyTranscriptState.cachedSummaries.delete(group.utterance_id);
     if (group.summary_kind === "AI_CACHED") {
       assemblyTranscriptState.cachedSummaries.set(group.utterance_id, {
+        sourceText: group.text,
         summary: group.summary,
         summary_kind: group.summary_kind,
         summary_model: group.summary_model,
@@ -3723,12 +3838,14 @@ function applyTranscriptItems(items, preparedGroups = [], options = {}) {
   }
   // Snapshot/review responses already contain the canonical server-side turns.
   // Use those directly so the browser never invents different boundaries.
-  const groups = preparedGroups.length
+  const snapshotCursor = items.reduce((max, s) => Math.max(max, Number(s.cursor || 0)), 0);
+  const newerDelta = preparedGroups.length && assemblyTranscriptState.cursor > snapshotCursor;
+  const groups = preparedGroups.length && !newerDelta
     ? normalizePreparedTranscriptGroups(preparedGroups)
     : groupTranscriptSegments();
   for (const group of groups) {
     const cached = assemblyTranscriptState.cachedSummaries.get(group.utterance_id);
-    if (cached) Object.assign(group, cached);
+    if (cached && cached.sourceText === group.text) Object.assign(group, cached);
   }
   renderTranscriptGroups(groups);
   renderLiveInsights(document.querySelector("#assemblyLiveInsights"), groups);
@@ -3766,10 +3883,16 @@ function refreshTranscriptPresentation(generation) {
       const broadcastById = new Map((payload.broadcasts || []).map((item) => [item.broadcast_id, item]));
       const items = (payload.segments || []).map((item) => ({ ...broadcastById.get(item.broadcast_id), ...item }));
       applyTranscriptItems(items, payload.utterances || [], { detectTransition: false });
-      const closedTurn = (payload.utterances || []).at(-2);
-      if (closedTurn && closedTurn.summary_kind !== "AI_CACHED" && assemblyTranscriptState.summaryRefreshAttempts < 4) {
-        assemblyTranscriptState.summaryRefreshAttempts += 1;
-        scheduleTranscriptSummaryRefresh(generation, 4000);
+      const closed = (payload.utterances || []).slice(0, -1);
+      const awaitingSummary = closed.some((turn) => turn.is_final && turn.summary_kind !== "AI_CACHED");
+      const awaitingTopics = assemblyTranscriptState.expandedMode === "LIVE"
+        && closed.some((turn) => turn.live_insight && !turn.live_insight.discussion_group);
+      // A slow provider or the next grouping pass may finish after the last
+      // speaker change. Recheck the stored result, without requesting new AI work.
+      if ((awaitingSummary || awaitingTopics) && assemblyTranscriptState.summaryRefreshAttempts < 8) {
+        const attempt = assemblyTranscriptState.summaryRefreshAttempts++;
+        const delay = awaitingSummary ? [5000, 10000, 20000, 30000] : [16000, 30000];
+        scheduleTranscriptSummaryRefresh(generation, delay[attempt] || 45000);
       } else {
         assemblyTranscriptState.summaryRefreshAttempts = 0;
       }
@@ -3830,6 +3953,7 @@ function startAssemblyTranscript(liveItems) {
       const selectedBroadcast = payload.broadcasts?.[0];
       renderSpeakerEditor(selectedBroadcast, payload.speaker_options?.[String(selectedBroadcast?.broadcast_id)] || []);
       applyTranscriptItems(items, payload.utterances || []);
+      if ((payload.utterances || []).length > 1) scheduleTranscriptSummaryRefresh(generation, 6000);
       if (!items.length) {
         const waiting = document.querySelector(".transcript-waiting");
         if (waiting) waiting.textContent = liveItems[0]?.institution === "EXECUTIVE"
@@ -5272,7 +5396,7 @@ function aiRemainingCards(payload) {
     const id=({'gpt-5.4-mini':'mini','gpt-5.4':'main','openai-shared':'terra'})[m.id];
     if(id)entries.set(id,{...entries.get(id),...m,period:m.unit==='tokens'?'DAILY_UTC':'MONTHLY',shared:true});
   }
-  return ["mini", "openrouter", "main", "terra", "mistral"].map(id => {
+  return ["mini", "openrouter", "main", "terra"].map(id => {
     const m = entries.get(id);
     const unknown = {id, percent:null, label:m?.status === "CREDIT_UNCONFIRMED" ? "크레딧 확인" : "확인 불가", title:"잔여량 미확인"};
     if (payload.status === "UNAVAILABLE" || !m || m.remaining == null || m.limit == null) return unknown;

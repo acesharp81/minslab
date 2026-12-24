@@ -1,0 +1,10 @@
+[Unit]
+Description=PoC7 closed-day source volume, after local backup
+
+[Timer]
+OnCalendar=*-*-* 09:20:00 Asia/Seoul
+OnCalendar=*-*-* 23:20:00 Asia/Seoul
+Persistent=true
+
+[Install]
+WantedBy=timers.target

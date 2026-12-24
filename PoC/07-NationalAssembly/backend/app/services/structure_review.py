@@ -1,6 +1,7 @@
 """Source-preserving automatic second pass for unclassified discussion facets."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 import json
@@ -26,8 +27,11 @@ def placeholder_facets(brief: dict[str, Any]) -> list[dict[str, Any]]:
             and any(placeholder_label(point['evidence_span'].get(k)) for k in ('parent', 'issue'))]
 
 
-def review_candidates(brief: dict[str, Any], snapshot: dict[str, Any],
-                      history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def review_candidates(
+    brief: dict[str, Any],
+    snapshot: dict[str, Any] | Callable[[], dict[str, Any]],
+    history: list[dict[str, Any]] | Callable[[], list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for facet in brief['topic_structure']['uncertain']:
         groups.setdefault(facet['atom_id'], []).append(facet)
@@ -37,8 +41,6 @@ def review_candidates(brief: dict[str, Any], snapshot: dict[str, Any],
             documents.setdefault(request['atom_id'], []).append({
                 **request, 'issue': request['source_issue'], 'parent': request['source_parent'],
                 'replacement_kind': 'DOCUMENT_REQUEST'})
-    atoms = {a['id']: a for a in snapshot['atoms']}
-    pending = []
     candidates = [(VERIFY_PROFILE if any(
         f.get('automatic_review') and len(f.get('quote', '').strip()) >= 80
         for f in targets) else PROFILE, atom_id, targets) for atom_id, targets in groups.items()]
@@ -47,6 +49,16 @@ def review_candidates(brief: dict[str, Any], snapshot: dict[str, Any],
     for facet in placeholder_facets(brief):
         labels.setdefault(facet['atom_id'], []).append(facet)
     candidates += [(LABEL_PROFILE, atom_id, targets) for atom_id, targets in labels.items()]
+    # A scan needs neither large JSON payload when there is nothing to review.
+    # Keep the same read order and revision for every nonempty candidate list.
+    if not candidates:
+        return []
+    if callable(snapshot):
+        snapshot = snapshot()
+    if callable(history):
+        history = history()
+    atoms = {a['id']: a for a in snapshot['atoms']}
+    pending = []
     for profile, atom_id, targets in candidates:
         if profile == DOCUMENT_PROFILE and any(p['atom']['id'] == atom_id for p in pending):
             continue

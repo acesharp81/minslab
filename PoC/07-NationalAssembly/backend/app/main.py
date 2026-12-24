@@ -3,6 +3,9 @@ from __future__ import annotations
 from .db.topic_structure_repository import TopicStructureRepository
 from .services.topic_structure import snapshot_evidence_items
 
+import asyncio
+from contextlib import asynccontextmanager
+from threading import Event, Thread
 import hmac
 import json
 import re
@@ -16,6 +19,9 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response, JSONResponse
 from fastapi.encoders import jsonable_encoder
 from .services.public_response_cache import PublicResponseCache
+from .services.brief_projection import BriefProjections
+from .services.committee_projections import CommitteeProjections
+from .services.request_timing import RequestTiming, Timings
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
@@ -48,7 +54,7 @@ from .ingestion.schedule_worker import (
     ASSEMBLY_REFERENCE_SCHEMA,
     UPCOMING_SCHEDULE_SCHEMA,
 )
-from .services.cross_institution_flow import build_specific_cross_institution_flow
+from .services.insight_projections import InsightProjections
 from .services.executive_briefing_query import filter_executive_briefings
 from .services.integrated_brief_evidence import (
     attach_official_evidence_from_changes,
@@ -108,6 +114,9 @@ ALLOWED_INSTITUTIONS = {"EXECUTIVE", "LEGISLATURE"}
 
 
 _public_responses = PublicResponseCache()
+_brief_projections = BriefProjections()
+_committee_projections = CommitteeProjections()
+_insights = InsightProjections()
 
 
 def _public_json_response(key, build, *, ttl: float) -> Response:
@@ -117,13 +126,55 @@ def _public_json_response(key, build, *, ttl: float) -> Response:
     return Response(body, media_type='application/json', headers={'Cache-Control': 'no-store'})
 
 
+_timings = Timings()
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    stop = Event()
+    monitor = asyncio.create_task(_timings.monitor())
+    settings = get_settings()
+    thread = insights_thread = brief_thread = None
+    if settings.database_url:
+        thread = Thread(
+            target=_committee_projections.run,
+            args=(stop, settings.database_url, settings.processed_data_dir / ".committee-public-v1.json"),
+            daemon=True, name="committee-projections",
+        )
+        thread.start()
+        insights_thread = Thread(
+            target=_insights.run,
+            args=(stop, settings.database_url, settings.processed_data_dir,
+                  settings.national_assembly_timezone),
+            daemon=True, name="insight-projections",
+        )
+        insights_thread.start()
+        brief_thread = Thread(
+            target=_brief_projections.run,
+            args=(stop, settings.database_url, ended_live_broadcast_brief),
+            daemon=True, name="brief-projections",
+        )
+        brief_thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+        for worker in (thread, insights_thread, brief_thread):
+            if worker is not None:
+                await asyncio.to_thread(worker.join, 1)
+
+
 app = FastAPI(
+    lifespan=_lifespan,
     title="국정ON API",
     version="0.1.0",
     description="공식 국회 자료의 수집·정규화·검색을 위한 POC-07 API",
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 install_security_middleware(app)
+app.add_middleware(RequestTiming, metrics=_timings)
 
 
 app.include_router(topic_report_router)
@@ -1057,7 +1108,7 @@ def calendar_schedule(start: date, end: date) -> dict[str, object]:
         }
     try:
         with connect(settings.database_url) as connection:
-            items = ScheduleRepository(connection).list_schedule_range(start, end)
+            items = _insights.calendar(connection, start, end)
             completed_broadcasts = LiveRepository(
                 connection,
             ).list_ended_broadcasts_for_schedule_range(start, end)
@@ -1117,14 +1168,21 @@ def target_committee_meetings(limit: int = 50) -> dict[str, object]:
     settings = get_settings()
     if not settings.database_url:
         return {"items": [], "count": 0, "source_status": "NOT_CONFIGURED"}
-    try:
-        with connect(settings.database_url) as connection:
-            items = CommitteeRepository(connection).list_target_meetings(limit=limit)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503, detail="정규화 데이터베이스를 사용할 수 없습니다."
-        ) from exc
-    return {"items": items, "count": len(items), "source_status": "OFFICIAL"}
+    snapshot = _committee_projections.current()
+    def build():
+        try:
+            with connect(settings.database_url) as connection:
+                repo = CommitteeRepository(connection)
+                items = (repo.list_target_meetings(limit=limit, leaders=snapshot.leaders)
+                         if snapshot else repo.list_target_meetings(limit=limit))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="정규화 데이터베이스를 사용할 수 없습니다."
+            ) from exc
+        return {"items": items, "count": len(items), "source_status": "OFFICIAL"}
+
+    return _public_json_response(('committee-meetings', limit, snapshot.version if snapshot else None),
+                                 build, ttl=1800 if snapshot else 30)
 
 
 @app.get("/api/executive/briefings", tags=["executive"])
@@ -1232,14 +1290,22 @@ def committee_policy_flow(committee: str | None = None) -> dict[str, object]:
         raise HTTPException(
             status_code=422, detail="committee is outside the target scope"
         )
-    try:
-        with connect(get_settings().database_url) as connection:
-            result = CommitteeRepository(connection).policy_flow(committee)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503, detail="정책 흐름을 조회할 수 없습니다."
-        ) from exc
-    return {**result, "source_status": "OFFICIAL_TEXT_WITH_DRAFT_CLASSIFICATION"}
+    snapshot = _committee_projections.current()
+    def build():
+        try:
+            if snapshot:
+                result = snapshot.flows[committee or ""]
+            else:
+                with connect(get_settings().database_url) as connection:
+                    result = CommitteeRepository(connection).policy_flow(committee)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503, detail="정책 흐름을 조회할 수 없습니다."
+            ) from exc
+        return {**result, "source_status": "OFFICIAL_TEXT_WITH_DRAFT_CLASSIFICATION"}
+
+    return _public_json_response(('committee-policy', committee, snapshot.version if snapshot else None),
+                                 build, ttl=1800 if snapshot else 30)
 
 
 @app.get("/api/policy/cross-institution-flow", tags=["policy"])
@@ -1257,22 +1323,10 @@ def cross_institution_policy_flow(committee: str | None = None,
         )
     path = get_settings().processed_data_dir / "executive_briefings.json"
     try:
-        executive = json.loads(path.read_text(encoding="utf-8"))
+        source = path.read_bytes()
         with connect(get_settings().database_url) as connection:
             issues = PolicyIssueRepository(connection).specific_issue_flow()
-        if committee:
-            issues = {
-                **issues,
-                "items": [
-                    item for item in issues.get("items", [])
-                    if (
-                        item.get("latest_legislative_meeting") or {}
-                    ).get("committee_name") == committee
-                ],
-            }
-        result = build_specific_cross_institution_flow(
-            executive.get("items", []), issues
-        )
+        result = _insights.cross(source, issues, committee)
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=404,
@@ -1771,6 +1825,10 @@ def ended_live_broadcast_transcript(broadcast_id: UUID) -> dict[str, object]:
 
 @app.get("/api/live/broadcasts/{broadcast_id}/brief", tags=["live"])
 def ended_live_broadcast_brief_response(broadcast_id: UUID, screen: bool = False) -> Response:
+    body = _brief_projections.get(get_settings().database_url, broadcast_id,
+                                  ended_live_broadcast_brief, screen=screen)
+    if body is not None:
+        return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
     if screen:
         from .services.report_presentation import report_screen_record
         return _public_json_response(('brief-screen', broadcast_id),
@@ -1792,12 +1850,15 @@ def meeting_report_source_supplement(broadcast_id: UUID, structure_id: UUID) -> 
         if not row:
             raise HTTPException(status_code=404, detail="해당 회의의 구조화 버전을 찾을 수 없습니다.")
         cursor, expected_hash, snapshot = row
-        rows = c.execute("""SELECT DISTINCT ON (r.segment_id) r.segment_id,r.id,r.event_cursor,
+        from .db.caption_policy import transcript_source
+        rows = c.execute(f"""SELECT DISTINCT ON (r.segment_id) r.segment_id,r.id,r.event_cursor,s.source_segment_id,
               r.received_at,r.text,r.speaker_label,r.is_final,r.source_payload->'speaker_segments'
             FROM transcript_segments s JOIN transcript_segment_revisions r ON r.segment_id=s.id
-            WHERE s.broadcast_id=%s AND r.event_cursor<=%s ORDER BY r.segment_id,r.event_cursor DESC""",
+            JOIN live_broadcasts b ON b.id=s.broadcast_id
+            WHERE s.broadcast_id=%s AND r.event_cursor<=%s AND {transcript_source('b', 's')}
+            ORDER BY r.segment_id,r.event_cursor DESC""",
             (broadcast_id, cursor))
-        keys = ('segment_id','revision_id','cursor','received_at','text','speaker_label','is_final','source_speaker_segments')
+        keys = ('segment_id','revision_id','cursor','source_segment_id','received_at','text','speaker_label','is_final','source_speaker_segments')
         segments = [{**dict(zip(keys, r)), 'broadcast_id': broadcast_id} for r in rows]
         turns = group_transcript_segments(apply_speaker_overrides(segments, {}))
         if meeting_transcript_hash(turns) != expected_hash or expected_hash != snapshot.get('transcript_hash'):
@@ -2593,6 +2654,12 @@ def ended_live_broadcast_brief_evidence(
                 live_utterances if is_structured
                 else official_presentations or live_utterances or official_utterances
             )
+            # A separate committee sitting embedded in an audit may confirm a few
+            # statements. Never present that sitting as the official audit report.
+            excerpt_sources = []
+            if is_structured and not current_document_id and live_utterances:
+                from .services.publication_identity import excerpt_items
+                excerpt_sources = excerpt_items(connection, broadcast_id, live_utterances)
             direct_task_spans = []
             if is_structured and entity_type == "task":
                 from .services.task_source_links import verified_task_spans
@@ -2609,7 +2676,7 @@ def ended_live_broadcast_brief_evidence(
         "entity_type": entity_type,
         "entity_id": entity_id,
         "items": utterances,
-        "official_items": official_utterances if is_structured and view == "official" else [],
+        "official_items": excerpt_sources or (official_utterances if is_structured and view == "official" else []),
         "direct_task_spans": direct_task_spans,
         "count": len(utterances),
         "authority_status": (

@@ -1,5 +1,9 @@
 # Data Model
 
+## 2026-12-24 — 공용 GPT 설정과 예약
+
+마이그레이션 `0072_gpt_policy`는 `gpt_policy_versions`와 `gpt_policy_calls`를 추가한다. 전자는 다섯 역할의 모델 ID·표시명·단가 스냅샷과 변경 사유를 보관한다. 후자는 `shared_model_reservations.event_id`를 기본키와 외래키로 사용하며 정책 버전, 역할, 작업, 입력·출력 상한, 정산 상태를 기록한다. 원장에는 제공사 요청 본문이나 전용 키를 저장하지 않는다. 예산 단위는 기존 mini, main, credit을 유지한다.
+
 ## 2026-11-21 — 장시간 발언의 자막 구간과 통합 결과
 
 `0069_structure_source_windows.sql`은 장시간 발언을 복구할 때 사용하는 두 개의 선택 필드를 추가한다. `meeting_topic_structures.original_source_snapshot`은 변환 직전의 전체 입력이며, `source_snapshot`에는 동일한 분석 구간과 그 구간에 걸치는 자막 및 버전 ID를 둔다. 신규 입력은 처음부터 구간별로 기록한다. `meeting_structure_requests.request_snapshot`과 요청 해시는 최초 요청 그대로 보존한다. `window_request`는 과거 분류 배치에서 원문 대조를 통과한 조회용 사본이다. 기존 배치 뷰는 사본이 있으면 이를 반환한다. 응답, 시도 순번, 사용량, 원문 버전은 그대로 보존한다.
@@ -427,3 +431,9 @@ PoC7·PoC10·PoC11은 기존 `openai_group_daily_usage`(mini/main, UTC 일자)�
 
 ### Solar key2 공유 계정
 기존 `shared_model_reservations.period_key` 및 `shared_solar_grant_usage.grant_id`에 `solar-key2-poc10-poc13`을 사용한다. 새 테이블이나 기존 원장 초기화는 없다. `project`는 `poc10` 또는 `poc13`, `budget_kind=solar`이며 Mini/Pro는 같은 $100 계정을 차감한다. 상태 조회에는 `solar_pool=key2`를 지정한다.
+
+## 2026-12-16 일정과 자막 조회 인덱스
+
+- 0070의 `schedule_version_lookup_idx`는 일정 날짜로 검색하고 원본 키, 문서 버전, 생성 시각과 일정 ID를 포함한다. 문서 조회 시각과 일정 생성 시각을 기준으로 최신 행을 선택한 뒤 본문을 결합한다.
+- 0071의 `transcript_segment_cursor_desc_idx`는 구간 ID와 이벤트 순번 내림차순으로 특정 시점에 볼 수 있는 최신 수정본을 찾는다. 원문과 이전 수정본은 유지한다.
+- 운영 중에는 해당 SQL의 CREATE INDEX에 CONCURRENTLY를 적용해 트랜잭션 밖에서 실행한다. 인덱스 정의와 pg_index의 indisvalid·indisready를 확인한 후 해당 버전을 schema_migrations에 기록한다. 신규 설치는 기존 관리자 마이그레이션을 사용한다.

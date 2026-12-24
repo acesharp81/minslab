@@ -1,4 +1,4 @@
-"""Small signed-cookie authentication helper for the site administrator."""
+"""Google administrator sessions with password access limited to initial setup."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ import hashlib
 import hmac
 import json
 import secrets
+import sqlite3
 import threading
 import time
 
+from google_admin import GoogleAdmin
 from env_utils import env_first, load_project_env
 
 
@@ -18,13 +20,21 @@ load_project_env()
 SESSION_COOKIE = "minslab_admin_session"
 
 
+def cookie_value(scope, name):
+    # JSON-valued cookies (e.g. GIS g_state) can stop SimpleCookie parsing
+    # before it reaches the session. Read only our exact, URL-safe cookie.
+    for key, raw in scope.get("headers", ()):
+        if key.lower() == b"cookie":
+            for part in raw.decode("latin-1").split(";"):
+                field, sep, value = part.strip().partition("=")
+                if sep and field == name:
+                    return value
+    return ""
+
+
 def configured_admin_password() -> str:
     configured = env_first("MINSLAB_ADMIN_PASSWORD") or ""
-    shared_live_password = env_first("MULTI_AGENT_LIVE_ENABLED_key") or ""
-    if configured == "MULTI_AGENT_LIVE_ENABLED_key":
-        return shared_live_password or configured
-    return configured or shared_live_password
-
+    return '' if configured == "MULTI_AGENT_LIVE_ENABLED_key" else configured
 
 
 def _b64encode(value: bytes) -> str:
@@ -44,8 +54,10 @@ class AdminAuth:
         session_seconds: int = 8 * 60 * 60,
         max_failures: int = 5,
         failure_window_seconds: int = 10 * 60,
+        google: GoogleAdmin | None = None,
     ):
-        self.password = password if password is not None else configured_admin_password()
+        self.google = google
+        self.password = password if password is not None else (configured_admin_password() if self.mode == "setup" else "")
         configured_secret = secret if secret is not None else env_first("MINSLAB_ADMIN_SESSION_SECRET")
         if isinstance(configured_secret, str):
             configured_secret = configured_secret.encode("utf-8")
@@ -57,8 +69,12 @@ class AdminAuth:
         self._lock = threading.Lock()
 
     @property
+    def mode(self):
+        return self.google.mode() if self.google else "setup"
+
+    @property
     def configured(self) -> bool:
-        return bool(self.password)
+        return self.mode == "setup" and bool(self.password)
 
     def _recent_failures(self, ip_address: str, now: float) -> list[float]:
         cutoff = now - self.failure_window_seconds
@@ -79,7 +95,7 @@ class AdminAuth:
             raise RuntimeError("관리자 암호가 설정되지 않았습니다.")
         if self.retry_after(ip_address, current):
             raise PermissionError("로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.")
-        if not hmac.compare_digest(str(candidate or ""), self.password):
+        if not hmac.compare_digest(str(candidate or "").encode(), self.password.encode()):
             with self._lock:
                 failures = self._recent_failures(ip_address, current)
                 failures.append(current)
@@ -102,6 +118,13 @@ class AdminAuth:
 
     def verify_session(self, token: str, now: float | None = None) -> dict | None:
         try:
+            if not token:
+                return None
+            if self.google:
+                if token.startswith('g1.'):
+                    return self.google.session(token)
+                if self.mode != 'setup':
+                    return None
             encoded, supplied_signature = str(token or "").split(".", 1)
             expected_signature = _b64encode(
                 hmac.new(self.secret, encoded.encode("ascii"), hashlib.sha256).digest()
@@ -113,7 +136,7 @@ class AdminAuth:
             if int(payload.get("exp", 0)) <= current or int(payload.get("iat", 0)) > current + 60:
                 return None
             return payload
-        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+        except (ValueError, TypeError, sqlite3.Error, UnicodeError):
             return None
 
     def cookie_header(self, token: str) -> str:
@@ -127,4 +150,4 @@ class AdminAuth:
         return f"{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict"
 
 
-ADMIN_AUTH = AdminAuth()
+ADMIN_AUTH = AdminAuth(google=GoogleAdmin())

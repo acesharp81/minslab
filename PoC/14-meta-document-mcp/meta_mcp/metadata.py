@@ -18,7 +18,8 @@ GROUPS = {
     "사업명": ("사업명칭",),
     "주관부서": ("담당부서", "소관부서"),
     "담당자": ("담당자명",),
-    "예산": ("사업비", "총사업비", "예산액"),
+    "예산": ("사업비", "사업금액", "사업예산", "예산액"),
+    "총사업비": ("총사업금액", "사업비총액", "전체사업비", "전체사업금액", "총예산", "전체예산"),
     "참여인원": ("모집인원", "인원", "참가인원"),
 }
 SEMANTIC = {
@@ -37,6 +38,12 @@ AMOUNT = re.compile(
     r"(?<![\d,.])\d{1,3}(?:,\d{3})+(?:\.\d+)?\s*[천만억조]?\s*원|(?<![\d,.])\d+(?:\.\d+)?\s*[천만억조]?\s*원"
 )
 PEOPLE = re.compile(r"(?<![\d,])\d+(?:,\d{3})*\s*명(?!칭)")
+BUDGET = re.compile(r"사업\s*(?:비|금액|예산)|예산|집행\s*(?:액|금액)|지출\s*(?:액|금액)|사업\s*총액")
+ANNUAL = re.compile(r"당해|해당\s*연도|금년|금회|올해|연간|연도별|년도별|\d{4}\s*년|\d+\s*차년")
+SPENT = re.compile(r"집행|지출|실적|사용액")
+TOTAL = re.compile(r"총\s*(?:사업|예산|금액|액)|전체\s*(?:사업|예산)|사업비\s*합계|사업\s*총액")
+CHANGE = re.compile(r"변경|정정|증액|감액|수정|조정|취소|철회|폐기|무효|대체|재확정")
+OTHER_COST = re.compile(r"수강료|참가비|등록비|인건비|단가|잔액|자부담|지원금|보조금")
 TITLE = re.compile(
     r"[‘“「『〈《]([^‘’“”「」『』〈〉《》\n]{2,80})[’”」』〉》]\s*(?:을|를)?\s*(?:개최|진행|운영|추진|실시)"
 )
@@ -54,6 +61,64 @@ def canonical(label):
     return next((k for k, names in GROUPS.items() if label in (k, *names)), label)
 
 
+def budget_scope(text):
+    if not BUDGET.search(text):
+        return None
+    if SPENT.search(text):
+        return "spent"
+    if ANNUAL.search(text):
+        return "annual"
+    return "total" if TOTAL.search(text) else "general"
+
+
+def budget_context(text, start):
+    # A later amount may have its own qualifier, even in the same sentence.
+    left = text[max(0, start - 100) : start]
+    clause = re.split(r"[,，](?!\d)|[;；。]|\.\s|원(?:으로|과|을|은|이)?\s", left)[-1]
+    if OTHER_COST.search(clause) and not BUDGET.search(clause):
+        return "other"
+    if SPENT.search(clause):
+        return "spent"
+    if ANNUAL.search(clause):
+        return "annual"
+    return budget_scope(clause)
+
+
+def compatible_amount(rule, text, start):
+    target = budget_scope(rule["label"])
+    if not target:
+        return True
+    actual = budget_context(text, start)
+    year = re.search(r"(\d{4})\s*년", rule["label"])
+    if year and year[1] not in re.findall(r"(\d{4})\s*년", text[:start])[-1:]:
+        return False
+    if actual == "other" and any(alias in text[:start] for alias in rule.get("aliases", [])):
+        return target == "general"
+    return actual == target or (not actual and target == "general")
+
+
+def amendment_notices(src, rules):
+    """A change notice is evidence to review, even when no precise number was found."""
+    cells = {p["block"]: p["text"] for p in src["blocks"]}
+    for p in src["blocks"]:
+        text = p["text"]
+        cell = CELL.fullmatch(p["block"])
+        if cell and int(cell[2]) and not BUDGET.search(text):
+            text = cells.get(f"{cell[1]}/c{int(cell[2]) - 1}/p0", "") + " " + text
+        for clause in re.split(r"[;；。]|\.\s|[,，](?!\d)", text):
+            if not CHANGE.search(clause):
+                continue
+            scope = budget_scope(clause)
+            if not scope:
+                continue
+            for key, rule in rules.items():
+                target = budget_scope(rule["label"])
+                if target and (
+                    scope == target or scope == "general" or target == "general" and scope == "total"
+                ):
+                    yield key, {"source": src["id"], "block": p["block"]}
+
+
 def defaults(label):
     tag = canonical(label)
     kind = "text"
@@ -61,7 +126,7 @@ def defaults(label):
         kind = "date"
     elif tag == "행사장소":
         kind = "place"
-    elif tag in ("예산", "참여인원"):
+    elif tag == "참여인원" or budget_scope(label):
         kind = "number"
     return {
         "label": label,
@@ -167,30 +232,32 @@ def in_prose(lines, tags):
         if tags.intersection(("행사명", "사업명", "과정명")):
             for m in TITLE.finditer(text):
                 yield p, *m.span(1)
-        if "예산" in tags and re.search(r"예산|사업비|편성|투입|투자|지원금", text):
-            for m in AMOUNT.finditer(text):
-                yield p, *m.span()
         if "참여인원" in tags and re.search(r"참여|모집|참석|대상|참가|선발|수강", text):
             for m in PEOPLE.finditer(text):
                 yield p, *m.span()
 
 
-def read_metadata(src, rules):
+def read_metadata(src, rules, *, boundary_rules=()):
     """Only matched source positions become candidates. No examples from the template."""
     lines = src["blocks"]
     by_path = {p["block"]: p for p in lines}
     labeled = list(label_spans(lines))
     semantic = list(extract(src))
-    known = {name for rule in rules.values() for name in [rule["label"], *rule["aliases"]]}
+    known = {
+        name
+        for rule in [*rules.values(), *boundary_rules]
+        for name in [rule["label"], *rule.get("aliases", [])]
+    }
     # Korean verb endings such as "헤는" are not field separators.
     boundary = re.compile(
-        r"(?:[,，]\s*|\s+)(?=[\w]{1,20}\s*[:：]|(?:"
+        r"(?:[,，]\s*|\s+)(?=[\w]{1,20}\s*[:：]|(?:[\w]{1,15}(?:명|코드|번호|유형|분류|금액|기간)|"
         + "|".join(re.escape(x) for x in sorted(known, key=len, reverse=True))
         + r")(?:은|는)\s)"
     )
     for key, rule in rules.items():
         labels = [rule["label"], *rule["aliases"]]
         tags = {canonical(x) for x in labels}
+        budget = budget_scope(rule["label"])
         names = set(labels)
         for tag in tags:
             if tag in GROUPS:
@@ -218,7 +285,13 @@ def read_metadata(src, rules):
                 raw = trimmed(text[m.end() :])
                 raw = boundary.split(raw, 1)[0]
                 hits.append((p, m.end(), m.end() + len(raw.rstrip())))
-        if not hits:
+        if budget:
+            # Check prose as well as explicit labels. An earlier heading must not hide an amendment.
+            for p in lines:
+                text = p["text"]
+                if BUDGET.search(text) or re.search(r"편성|투입|투자|지원금", text):
+                    hits.extend((p, *m.span()) for m in AMOUNT.finditer(text))
+        elif not hits:
             hits.extend(in_prose(lines, tags))
         # Prefer the shortest precise citation starting at each offset.
         used = set()
@@ -231,13 +304,26 @@ def read_metadata(src, rules):
                     continue
                 value = match[0]
                 b = a + len(value)
-            if rule["kind"] == "number":
-                pattern = AMOUNT if "예산" in tags else PEOPLE if "참여인원" in tags else None
+            if rule["kind"] == "number" or budget:
+                pattern = AMOUNT if budget or "예산" in tags else PEOPLE if "참여인원" in tags else None
                 numbers = list(pattern.finditer(value)) if pattern else []
+                if budget and len(numbers) > 1:
+                    continue
                 if len(numbers) == 1:
                     a += numbers[0].start()
                     value = numbers[0][0]
                     b = a + len(value)
+                if budget:
+                    context, start = text, a
+                    cell = CELL.fullmatch(p["block"])
+                    if cell and int(cell[2]) and not text[:a].strip():
+                        prev = by_path.get(f"{cell[1]}/c{int(cell[2]) - 1}/p0", {})
+                        context = prev.get("text", "")
+                        start = len(context)
+                    if not compatible_amount(rule, context, start):
+                        continue
+                    if not numbers and not re.fullmatch(r"[\d,.]+(?:\s*[천만억조])?", value):
+                        continue
             if not fits(rule, value) or (p["block"], a) in used:
                 continue
             used.add((p["block"], a))

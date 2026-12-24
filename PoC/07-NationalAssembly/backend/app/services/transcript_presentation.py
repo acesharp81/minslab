@@ -6,6 +6,8 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
+from ..db.caption_policy import POLICY_START
+
 SUMMARY_MAX_CHARS = 180
 TURN_CONTINUATION_GAP_SECONDS = 5 * 60
 
@@ -95,15 +97,14 @@ def apply_speaker_overrides(
     segments: Iterable[dict[str, Any]],
     overrides: dict[tuple[Any, str], str],
 ) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for source in expand_source_speaker_segments(segments):
-        item = dict(source)
+    # Expansion already returns a new list and a private dict for each piece.
+    result = expand_source_speaker_segments(segments)
+    for item in result:
         source_label = str(item.get("speaker_label") or "").strip()
         override = overrides.get((item.get("broadcast_id"), source_label))
         item["source_speaker_label"] = source_label or None
         item["speaker_label"] = override or default_speaker_name(source_label)
         item["speaker_overridden"] = bool(override)
-        result.append(item)
     return result
 
 
@@ -151,6 +152,7 @@ def group_transcript_segments(
     )
     groups: list[dict[str, Any]] = []
     parts: list[str] = []
+    turn_size = 0
 
     def finish_turn() -> None:
         if parts:
@@ -184,8 +186,21 @@ def group_transcript_segments(
             and previous.get("source_speaker_label") == source_label
             and within_turn_gap
         )
+        # Regular Assembly captions contain no speaker IDs. Do not postpone
+        # a filibuster until the next speaker or a five-minute break. The
+        # cutover protects old brief hashes and source references.
+        if (same_turn and current_at and previous.get("start_at")
+                and current_at.tzinfo is not None and current_at >= POLICY_START
+                and not str(item.get("source_segment_id") or "").startswith("stt-")):
+            elapsed = (current_at - previous["start_at"]).total_seconds()
+            floor_change = (str(item.get("source_segment_id") or "").startswith("smi-")
+                            and text.startswith("-"))
+            sentence_end = parts[-1].endswith((".", "?", "!", "다", "요", "…"))
+            if floor_change or elapsed >= 180 or turn_size >= 1200 or (elapsed >= 120 and sentence_end):
+                same_turn = False
         if not same_turn:
             finish_turn()
+            turn_size = len(text)
             parts = [text]
             groups.append({
                 "utterance_id": str(item.get("segment_id")),
@@ -208,6 +223,7 @@ def group_transcript_segments(
                 if item.get("official_reconciliation") else [],
             })
             continue
+        turn_size += 1 + len(text)
         parts.append(text)
         if include_segment_ends:
             ends = previous["segment_ends"]

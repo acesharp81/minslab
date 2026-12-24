@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     gemini_aux_daily_tokens: int = 300_000
     gemini_aux_daily_requests: int = 200
     gemini_api_key: str = ""
+    free_stt_providers: str = ""
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
     openrouter_api_key: str = ""
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_daily_limit: int = 950

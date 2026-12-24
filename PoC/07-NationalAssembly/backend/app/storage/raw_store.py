@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 import tempfile
+from zipfile import ZipFile
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 from ..adapters.national_assembly.base import SourcePayload
@@ -22,6 +24,22 @@ class RawStore:
     def __init__(self, root: Path):
         self.root = Path(root)
 
+    @staticmethod
+    def read_bytes(path: Path) -> bytes:
+        """Resolve a stored content_path unchanged, including archived responses."""
+        path = Path(path)
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            with ZipFile(path.parent / "payloads.zip") as archive:
+                try:
+                    data = archive.read(path.name)
+                except KeyError as exc:
+                    raise FileNotFoundError(path) from exc
+        if hashlib.sha256(data).hexdigest() != path.stem:
+            raise ValueError("raw content hash mismatch")
+        return data
+
     def save(self, payload: SourcePayload, *, parser_version: str) -> RawArtifact:
         content_hash = hashlib.sha256(payload.content).hexdigest()
         day = payload.retrieved_at.strftime("%Y/%m/%d")
@@ -33,9 +51,33 @@ class RawStore:
         content_path = directory / f"{content_hash}{extension}"
         manifest_path = directory / f"{content_hash}.manifest.json"
         duplicate = content_path.exists()
+        if not duplicate and (directory / "payloads.zip").is_file():
+            try:
+                duplicate = self.read_bytes(content_path) == payload.content
+            except FileNotFoundError:
+                pass
 
         if not duplicate:
-            self._atomic_write_bytes(content_path, payload.content)
+            # Only immutable, byte-identical list responses can share local blocks.
+            # Every dated path and its retrieval metadata remain independent.
+            shared = False
+            if payload.source_key in {
+                "assembly_live_list", "assembly_live_play", "assembly_schedule",
+                "executive_ministry_briefing_list", "executive_ministry_press_release_list",
+                "executive_state_council_list", "president_state_council_list",
+                "ktv_broadcast_schedule", "ktv_onair_schedule",
+            }:
+                previous = (payload.retrieved_at - timedelta(days=1)).strftime("%Y/%m/%d")
+                candidate = self.root / payload.source_key / previous / content_path.name
+                try:
+                    if (candidate.is_file() and not candidate.is_symlink()
+                            and candidate.read_bytes() == payload.content):
+                        os.link(candidate, content_path, follow_symlinks=False)
+                        shared = True
+                except OSError:
+                    pass  # Unsupported filesystem or concurrent rotation.
+            if not shared:
+                self._atomic_write_bytes(content_path, payload.content)
 
         manifest = {
             "source_type": payload.source_key,

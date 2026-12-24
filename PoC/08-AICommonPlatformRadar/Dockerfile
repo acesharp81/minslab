@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir --upgrade pip==26.3.1 \
+    && python -m pip install --no-cache-dir -r requirements.txt
 COPY --from=hwp-cli /opt/hwp-cli/hwp /usr/local/bin/hwp
 COPY . .
 RUN mkdir -p data/raw data/parsed data/reports data/logs \

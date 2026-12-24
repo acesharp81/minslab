@@ -508,7 +508,10 @@ class WebDashboardTests(unittest.TestCase):
         self.assertNotIn("관심 분야", html)
         self.assertNotIn("회의 흐름", html)
         self.assertIn('id="aiUsage"', html)
-        for provider in ("mini", "openrouter", "main", "terra", "mistral"):
+        self.assertIn("공식 자막", html)
+        self.assertIn("무료 STT", html)
+        self.assertNotIn('data-usage-model="mistral"', html)
+        for provider in ("mini", "openrouter", "main", "terra"):
             self.assertIn(f'data-usage-model="{provider}"', html)
         self.assertIn('id="aiModelUsageDialog"', html)
         self.assertIn('id="aiModelUsageList"', html)

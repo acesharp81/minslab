@@ -1,0 +1,15 @@
+[Unit]
+Description=PoC7 watch rollout and deferred daily backup check
+After=docker.service
+ConditionPathExists=/var/lib/poc07-watch-release/release.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /usr/local/sbin/poc07-watch-release tick
+UMask=0077
+Nice=15
+TimeoutStartSec=4min
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/poc07-watch-release /var/backups/poc07-core

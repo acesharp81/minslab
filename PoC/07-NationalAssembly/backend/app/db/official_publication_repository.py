@@ -672,6 +672,7 @@ class OfficialPublicationRepository:
              broadcast_ids, broadcast_ids),
         ).fetchall()
         matched = unresolved = ambiguous = 0
+        partial_links = 0
         for broadcast_id, committee_name, broadcast_title in broadcasts:
             candidates = self.connection.execute(
                 """
@@ -692,6 +693,13 @@ class OfficialPublicationRepository:
                 """,
                 (committee_name, meeting_date, broadcast_title),
             ).fetchall()
+            match_method = "EXACT_COMMITTEE_SEOUL_DATE_UNIQUE"
+            if not candidates:
+                from ..services.publication_identity import supplement, CONTINUATION
+                candidates, added = supplement(self.connection, broadcast_id, committee_name, broadcast_title)
+                partial_links += added
+                if candidates:
+                    match_method = CONTINUATION
             if len(candidates) == 1:
                 meeting_id, conference_id, version_id, official_url, pdf_url = candidates[0]
                 publication_row = self.connection.execute(
@@ -701,7 +709,7 @@ class OfficialPublicationRepository:
                         source_document_version_id, official_url, pdf_url,
                         matched_at, match_method, match_confidence
                     ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,
-                              'EXACT_COMMITTEE_SEOUL_DATE_UNIQUE', 1.0)
+                              %s, 1.0)
                     ON CONFLICT (broadcast_id, source_document_version_id, conference_id)
                     DO UPDATE SET official_url = EXCLUDED.official_url,
                                   pdf_url = EXCLUDED.pdf_url,
@@ -710,7 +718,7 @@ class OfficialPublicationRepository:
                     """,
                     (
                         uuid.uuid4(), broadcast_id, meeting_id, conference_id,
-                        version_id, official_url, pdf_url, checked_at,
+                        version_id, official_url, pdf_url, checked_at, match_method,
                     ),
                 ).fetchone()
                 self.attach_preserved_documents()
@@ -747,5 +755,6 @@ class OfficialPublicationRepository:
             "broadcasts": len(broadcasts),
             "published": matched,
             "not_published": unresolved,
+            "excerpt_links_added": partial_links,
             "ambiguous": ambiguous,
         }
