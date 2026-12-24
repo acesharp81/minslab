@@ -7,15 +7,16 @@ const toast = (message, error = false) => {
 };
 
 const basePath = (document.body.dataset.basePath || '').replace(/\/$/, '');
+if (basePath) window.localStorage.removeItem('radar-admin-token');
 const appUrl = (path) => `${basePath}${path}`;
 
 const request = async (url, options = {}) => {
-  const token = window.localStorage.getItem('radar-admin-token');
+  const token = basePath ? null : window.localStorage.getItem('radar-admin-token');
   const headers = {'Content-Type': 'application/json', ...(options.headers || {})};
   if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, {...options, headers});
   const payload = await response.json().catch(() => ({}));
-  if (response.status === 401 && !token && payload.detail !== '홈페이지 관리자 로그인이 필요합니다.') {
+  if (!basePath && response.status === 401 && !token && payload.detail !== '홈페이지 관리자 로그인이 필요합니다.') {
     const value = window.prompt('관리자 토큰이 설정되어 있다면 입력하세요. Basic Auth 사용 시 취소 후 브라우저 인증창을 이용하세요.');
     if (value) {
       window.localStorage.setItem('radar-admin-token', value);

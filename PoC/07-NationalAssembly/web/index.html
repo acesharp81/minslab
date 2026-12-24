@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="assets/topic-reports.css?v=20261028-report-navigation-2" />
     <link rel="stylesheet" href="assets/assembly-extras.css?v=20261022-insight-search-1" />
     <link rel="stylesheet" href="assets/dashboard.css?v=20260813-5" />
-    <link rel="stylesheet" href="assets/workspace.css?v=20261111-expansion-inline-2" />
+    <link rel="stylesheet" href="assets/workspace.css?v=20261222-verbatim" />
     <link rel="stylesheet" href="assets/meeting-report-document.css?v=20261105-topic-open-1" />
     <link rel="stylesheet" href="assets/official-integration.css?v=20260921-1" />
     <link rel="stylesheet" href="assets/watch-alerts.css?v=20260903-5" />
@@ -46,7 +46,8 @@
           <div class="ai-usage-model" data-usage-model="terra" tabindex="0"><span>6.1 Terra</span><b>확인 중</b><div class="ai-usage-meter is-unknown" role="img" aria-label="6.1 Terra 잔여량 확인 중"><i></i></div></div>
         </article>
         <article class="ai-usage-group ai-group-audio"><h3>음성</h3>
-          <div class="ai-usage-model" data-usage-model="mistral" tabindex="0"><span>Mistral</span><b>확인 중</b><div class="ai-usage-meter is-unknown" role="img" aria-label="Mistral 잔여량 확인 중"><i></i></div></div>
+          <div class="ai-usage-model" tabindex="0" title="국회 공식 자막을 먼저 사용합니다."><span>공식 자막</span><b>우선</b></div>
+          <div class="ai-usage-model" tabindex="0" title="공식 자막을 지원하지 않는 방송만 Gemini와 Groq의 무료 한도 안에서 전사합니다."><span>무료 STT</span><b>보조</b></div>
         </article>
       </section>
     </header>
@@ -289,15 +290,13 @@
           <div id="watchEvidenceList"></div>
         </section>
         <section class="watch-operator">
-          <details id="watchOperatorPanel">
+          <details id="watchOperatorPanel" hidden>
             <summary>운영 검토·실방송 회귀 점검</summary>
             <div class="watch-operator-auth">
-              <label><span>운영자 비밀번호</span><input id="watchAdminToken" type="password" autocomplete="current-password" /></label>
-              <button id="watchAdminLoad" type="button">인증·검토 목록</button>
+              <button id="watchAdminLoad" type="button">검토 목록</button>
               <button id="watchAdminAudit" type="button">최근 방송 점검</button>
-              <button id="watchAdminLogout" type="button" hidden>세션 종료</button>
             </div>
-            <p id="watchAdminMessage">운영자 인증 후 테스트 방송과 검토 도구를 사용할 수 있습니다.</p>
+            <p id="watchAdminMessage">홈페이지 관리자 계정으로 연결되었습니다.</p>
             <div id="watchAdminList"></div>
           </details>
         </section>
@@ -385,12 +384,12 @@
     <footer><span>POC-07</span><p>LIVE 자막·보정본·공식 자료를 구분하고 모든 인사이트를 원문 근거로 추적합니다.</p></footer>
     <script src="assets/official-integration.js?v=20261109-report-source-header" defer></script>
     <script src="assets/executive-report-links.js?v=20261104-links-2" defer></script>
-    <script src="assets/app.js?v=20261121-default-topic" defer></script>
+    <script src="assets/app.js?v=20261222-verbatim-2" defer></script>
     <script src="assets/meeting-transcript-document.js?v=20261105-topic-open-1" defer></script>
     <script src="assets/meeting-report-document.js?v=20261111-expansion-inline-2" defer></script>
-    <script src="assets/watch-alerts.js?v=20261022-topic-stages-1" defer></script>
+    <script src="assets/watch-alerts.js?v=20261224-site-admin" defer></script>
     <script src="assets/topic-reports.js?v=20261105-topic-open-1" defer></script>
     <script src="assets/assembly-extras.js?v=20261022-insight-search-1" defer></script>
-    <script src="assets/dashboard.js?v=20260824-7" defer></script>
+    <script src="assets/dashboard.js?v=20261216-lazy" defer></script>
   </body>
 </html>

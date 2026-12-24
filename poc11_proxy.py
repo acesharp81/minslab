@@ -5,7 +5,7 @@ import json
 import time
 from pathlib import Path
 import httpx
-from admin_auth import AdminAuth
+from admin_auth import AdminAuth, ADMIN_AUTH, SESSION_COOKIE, cookie_value
 
 PREFIX='/poc/image-inspection'
 
@@ -28,13 +28,14 @@ async def proxy_inspection(scope,receive,send,upstream,is_admin=False):
     # bytes compressed; httpx.request().content otherwise silently decodes them.
     headers['accept-encoding']=incoming.get('accept-encoding','identity')
     # Forward only PoC11's own cookie; never forward arbitrary auth headers.
-    from http.cookies import SimpleCookie
-    cookies=SimpleCookie()
-    try:cookies.load(incoming.get('cookie',''))
-    except Exception:pass
-    if 'poc11_session' in cookies:headers['cookie']='poc11_session='+cookies['poc11_session'].value
-    if is_admin and secret():
-        stamp=str(int(time.time()));digest=hmac.new(secret().encode(),f'{stamp}:{method}:{path}'.encode(),hashlib.sha256).hexdigest();headers['x-inspection-admin']=f'{stamp}:{digest}'
+    local_cookie=cookie_value(scope,'poc11_session')
+    if local_cookie:headers['cookie']='poc11_session='+local_cookie
+    signing_key=secret() if is_admin else ''
+    if path.startswith(PREFIX+'/api/admin/daily-passwords/'):
+        if not is_admin:return await error(401,'MinsLab 관리자 로그인이 필요합니다.')
+        if not signing_key:return await error(503,'췤미 로그인 설정을 확인하십시오.')
+    if signing_key:
+        stamp=str(int(time.time()));digest=hmac.new(signing_key.encode(),f'{stamp}:{method}:{path}'.encode(),hashlib.sha256).hexdigest();headers['x-inspection-admin']=f'{stamp}:{digest}'
     body=bytearray()
     while True:
         msg=await receive()
@@ -48,9 +49,16 @@ async def proxy_inspection(scope,receive,send,upstream,is_admin=False):
             async with client.stream(method,upstream.rstrip('/')+path+('?' +query if query else ''),headers=headers,content=bytes(body)) as r:
                 payload=b''.join([chunk async for chunk in r.aiter_raw()])
         out=[(k.encode(),v.encode('latin1')) for k,v in r.headers.multi_items() if k.lower() in ('content-type','content-disposition','content-encoding','etag','last-modified','vary','set-cookie','location','cache-control','content-security-policy','x-frame-options','referrer-policy','x-content-type-options')]
+        # The public site always uses HTTPS, even when standalone login uses HTTP.
+        for i,(key,value) in enumerate(out):
+            if key.lower()==b'set-cookie' and value.startswith(b'poc11_session='):
+                if b'secure' not in {part.strip().lower() for part in value.split(b';')[1:]}:
+                    out[i]=(key,value+b'; Secure')
         # The signed site session otherwise immediately logs the user back in.
         # Only a successful local logout ends the browser's shared site session.
         if method=='POST' and path==PREFIX+'/api/logout' and 200<=r.status_code<300:
+            if ADMIN_AUTH.google:
+                ADMIN_AUTH.google.logout(cookie_value(scope,SESSION_COOKIE))
             out.append((b'set-cookie',AdminAuth.clear_cookie_header().encode('latin1')))
         no_body=method=='HEAD' or r.status_code in (204,304)
         if not no_body:out.append((b'content-length',str(len(payload)).encode()))

@@ -66,10 +66,18 @@ deploy_worker() {
   local env_file="${RUNTIME_DIR}/${short_name}.env"
   local rollback="${name}-secret-scope-rollback-$(date -u +%Y%m%d%H%M%S)"
 
-  make_env_file "${env_file}" "${allowlist}"
+  make_env_file "${env_file}" "${allowlist},POC07_DB_POOL_SIZE"
+  "${SCRIPT_DIR}/runtime_db_env.sh" "${short_name}" "${env_file}"
   if ! /usr/bin/grep -Eq '^DATABASE_URL=.+$' "${env_file}"; then
     echo "${short_name}: DATABASE_URL is not configured" >&2
     exit 1
+  fi
+  if [[ "${short_name}" == "executive-caption" ]]; then
+    "${SCRIPT_DIR}/prepare_free_stt.sh" "${PROJECT_ENV}" "${env_file}" "${IMAGE}"
+  fi
+  if [[ "${short_name}" == "meeting-brief" ]] && ! grep -Eq '^MEETING_BRIEF_PROVIDER=mistral$' "${env_file}"; then
+    sed -i '/^MISTRAL_API_KEY=/d' "${env_file}"
+    requires_mistral=no
   fi
   if [[ "${requires_mistral}" == "yes" ]] && ! /usr/bin/grep -Eq '^MISTRAL_API_KEY=.+$' "${env_file}"; then
     echo "${short_name}: MISTRAL_API_KEY is not configured" >&2
@@ -91,6 +99,7 @@ deploy_worker() {
     fi
   fi
 
+  python3 "${SCRIPT_DIR}/check_credit_env.py" "${name}" "${env_file}"
   if docker container inspect "${name}" >/dev/null 2>&1; then
     docker stop "${name}" >/dev/null
     docker rename "${name}" "${rollback}"
@@ -101,7 +110,7 @@ deploy_worker() {
   local args=(
     docker run -d
     --name "${name}"
-    --restart unless-stopped
+    --restart unless-stopped --log-opt max-size=20m --log-opt max-file=4
     --network "${NETWORK}"
     --env-file "${env_file}"
     -w /app
@@ -161,11 +170,10 @@ with socket.create_connection((url.hostname, url.port or 80), timeout=5):
   echo "${short_name}: deployed with allowlisted environment"
 }
 
-GROUPED_MODELS="MODEL_WORKLOAD_GROUPS_ENABLED,OPENAI_MINI_MODEL,OPENAI_INTEGRATION_MODEL,OPENAI_ADVANCED_MODEL,OPENAI_MINI_DAILY_TOKEN_LIMIT,OPENAI_DAILY_TOKEN_LIMIT,OPENAI_CREDIT_GRANT_ID,OPENAI_CREDIT_EXPIRES_AT,OPENAI_CREDIT_BUDGET_USD,OPENAI_CREDIT_MONTH_END_RENEWAL,OPENAI_CREDIT_MONTHLY_BUDGET_USD,OPENAI_OTHER_PROJECTS_MINI_TOKENS,OPENAI_OTHER_PROJECTS_MAIN_TOKENS,OPENAI_API_KEY,OPENAI_BASE_URL"
+GROUPED_MODELS="MODEL_WORKLOAD_GROUPS_ENABLED,OPENAI_MINI_MODEL,OPENAI_INTEGRATION_MODEL,OPENAI_ADVANCED_MODEL,OPENAI_MINI_DAILY_TOKEN_LIMIT,OPENAI_DAILY_TOKEN_LIMIT,OPENAI_CREDIT_GRANT_ID,OPENAI_CREDIT_EXPIRES_AT,OPENAI_CREDIT_BUDGET_USD,OPENAI_CREDIT_MONTH_START_RENEWAL,OPENAI_CREDIT_MONTH_END_RENEWAL,OPENAI_CREDIT_MONTHLY_BUDGET_USD,OPENAI_MONTHLY_CREDIT_FALLBACK_ENABLED,OPENAI_REALTIME_CREDIT_ENABLED,OPENAI_REALTIME_CREDIT_MODEL,OPENAI_REALTIME_CREDIT_MONTHLY_LIMIT_USD,OPENAI_REALTIME_CREDIT_PROTECTED_USD,OPENAI_OTHER_PROJECTS_MINI_TOKENS,OPENAI_OTHER_PROJECTS_MAIN_TOKENS,OPENAI_API_KEY,OPENAI_BASE_URL"
 OPENROUTER_TEXT="${GROUPED_MODELS},DATABASE_URL,AI_ENRICHMENT_ENABLED,LLM_PROVIDER,LLM_MODEL,MEETING_BRIEF_MODEL,OPENROUTER_API_KEY,OPENROUTER_BASE_URL,OPENROUTER_DAILY_LIMIT,OPENROUTER_GATEWAY_STATUS_URL"
-MISTRAL_AUDIO="DATABASE_URL,AI_ENRICHMENT_ENABLED,MISTRAL_API_KEY,MISTRAL_BASE_URL,MISTRAL_MONTHLY_CREDIT_USD,MISTRAL_INPUT_USD_PER_MILLION,MISTRAL_OUTPUT_USD_PER_MILLION"
 MEETING_BRIEF_TEXT="${OPENROUTER_TEXT},GROQ_AUX_ENABLED,GROQ_API_KEY,GROQ_AUX_MODEL,GROQ_AUX_DAILY_TOKENS,GROQ_AUX_DAILY_REQUESTS,GEMINI_AUX_ENABLED,GEMINI_API_KEY,GEMINI_AUX_MODEL,GEMINI_AUX_DAILY_TOKENS,GEMINI_AUX_DAILY_REQUESTS,MEETING_BRIEF_PROVIDER,MEETING_BRIEF_MISTRAL_MODEL,MEETING_BRIEF_OPENAI_MODEL,MEETING_BRIEF_NVIDIA_ENABLED,MEETING_BRIEF_NVIDIA_MODEL,MEETING_BRIEF_NVIDIA_MIN_INTERVAL_SECONDS,NVIDIA_API_KEY,NVIDIA_BASE_URL,OPENAI_API_KEY,OPENAI_BASE_URL,OPENAI_DAILY_TOKEN_LIMIT,OPENAI_INTEGRATION_RESERVED_TOKENS,MISTRAL_API_KEY,MISTRAL_BASE_URL,MISTRAL_MONTHLY_CREDIT_USD,MISTRAL_INPUT_USD_PER_MILLION,MISTRAL_OUTPUT_USD_PER_MILLION"
-EXECUTIVE_AUDIO="${MISTRAL_AUDIO},RAW_DATA_DIR,EXECUTIVE_TRANSCRIPTION_MODEL,EXECUTIVE_AUDIO_CHUNK_SECONDS,EXECUTIVE_TRANSCRIPTION_USD_PER_MINUTE"
+EXECUTIVE_AUDIO="DATABASE_URL,RAW_DATA_DIR"
 WATCH_SUMMARY="DATABASE_URL,AI_ENRICHMENT_ENABLED,WATCH_LLM_ENABLED,WATCH_LLM_PROVIDER,WATCH_LLM_MODEL,OPENROUTER_API_KEY,OPENROUTER_BASE_URL,OPENROUTER_DAILY_LIMIT,WATCH_LLM_MONTHLY_BUDGET_USD,WATCH_LLM_DEBOUNCE_SECONDS,WATCH_LLM_MIN_NEW_MATCHES,WATCH_LLM_MAX_UPDATES_PER_SESSION"
 WATCH_KAKAO="DATABASE_URL,WATCH_KAKAO_ENABLED,WATCH_KAKAO_REDIRECT_URI,WATCH_PUBLIC_BASE_URL,WATCH_KAKAO_REST_API_KEY,WATCH_KAKAO_CLIENT_SECRET,WATCH_KAKAO_TOKEN_ENCRYPTION_KEY"
 TOPIC_REPORT="${GROUPED_MODELS},DATABASE_URL,TOPIC_REPORTS_ENABLED,TOPIC_REPORT_MODEL,TOPIC_REPORT_DAILY_LIMIT,TOPIC_REPORT_USER_DAILY_LIMIT,OPENROUTER_API_KEY,OPENROUTER_BASE_URL,OPENROUTER_DAILY_LIMIT,WATCH_LLM_MODEL,OFFICIAL_CHANGE_REPORTS_ENABLED,OFFICIAL_CHANGE_REPORT_MODEL,OFFICIAL_CHANGE_REPORT_DAILY_LIMIT"
@@ -177,7 +185,7 @@ case "${TARGET}" in
     deploy_worker "meeting-brief" "app.ingestion.meeting_brief_worker" "60" "${MEETING_BRIEF_TEXT}" "no" "yes"
     deploy_worker "official-minutes" "app.ingestion.official_minutes_worker" "300" "DATABASE_URL,NATIONAL_ASSEMBLY_API_KEY,RAW_DATA_DIR,PROCESSED_DATA_DIR" "yes" "no"
     deploy_worker "official-integration" "app.ingestion.official_integration_worker" "15" "${OPENROUTER_TEXT}" "no" "no"
-    deploy_worker "executive-caption" "app.ingestion.executive_caption_worker" "5" "${EXECUTIVE_AUDIO}" "yes"
+    deploy_worker "executive-caption" "app.ingestion.executive_caption_worker" "5" "${EXECUTIVE_AUDIO}" "yes" "no"
     deploy_worker "watch" "app.ingestion.watch_worker" "1" "DATABASE_URL,WATCH_ALERTS_ENABLED,WATCH_TEST_BROADCASTS_ENABLED,WATCH_KAKAO_ENABLED,WATCH_LLM_ENABLED" "no" "no"
     deploy_worker "notification" "app.ingestion.notification_worker" "2" "${WATCH_KAKAO}" "no" "no"
     deploy_worker "watch-summary" "app.ingestion.watch_summary_worker" "10" "${WATCH_SUMMARY}" "no" "no"
@@ -202,7 +210,7 @@ case "${TARGET}" in
     deploy_worker "official-integration" "app.ingestion.official_integration_worker" "15" "${OPENROUTER_TEXT}" "no" "no"
     ;;
   executive)
-    deploy_worker "executive-caption" "app.ingestion.executive_caption_worker" "5" "${EXECUTIVE_AUDIO}" "yes"
+    deploy_worker "executive-caption" "app.ingestion.executive_caption_worker" "5" "${EXECUTIVE_AUDIO}" "yes" "no"
     ;;
   watch)
     deploy_worker "watch" "app.ingestion.watch_worker" "1" "DATABASE_URL,WATCH_ALERTS_ENABLED,WATCH_TEST_BROADCASTS_ENABLED,WATCH_KAKAO_ENABLED,WATCH_LLM_ENABLED" "no" "no"

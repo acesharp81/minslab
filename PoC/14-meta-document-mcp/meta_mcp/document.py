@@ -17,6 +17,7 @@ from .package import (
     blank_preview,
     check_release,
     invalid,
+    mark_output,
     pack,
     read_sections,
     serialize,
@@ -249,6 +250,7 @@ def render(
             raise DocumentError(
                 "INVALID_VALUE", "중괄호·제어 문자 없이 한 줄에 500자까지 입력하세요.", [k]
             )
+    mark_output(parts)
     result, checked = rewrite(parts, sections, places, info["bindings"], values)
     check_release(checked, tuple(forbidden))
     return result, {

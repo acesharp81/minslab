@@ -1,4 +1,4 @@
-"""One admission ledger for PoC7/10/11; estimates, never provider billing balances."""
+"""Shared admission ledger. Estimates exclude traffic outside the gateway."""
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
@@ -8,9 +8,9 @@ from ..db.openai_group_budget import OpenAIGroupBudget
 from .grouped_models import credit_period, daily_limit
 
 RATES = {'gpt-5.4-mini': ('.75', '4.5'), 'gpt-5.4': ('2.5', '15'), 'gpt-6-luna': ('.1', '.75'),
-         'gpt-6.1-sol': ('2', '10'), 'gpt-6-astra': ('10', '50'),
+         'gpt-6.1-sol': ('2', '10'), 'gpt-6-astra': ('10', '50'), 'gpt-6.3-astra': ('8', '40'),
          'gpt-6.1-terra': ('2.5', '7.5'), 'solar-pro4': ('.3', '1.2'), 'solar-mini4': ('.1', '.4')}
-SCOPE = 'PoC7 · PoC10 · PoC11 공통 원장'
+SCOPE = 'PoC7 · PoC10 · PoC11 · PoC13 · PoC14 · 홈 채팅 · Dot 공통 원장'
 
 
 class BudgetUnavailable(ValueError):
@@ -31,9 +31,17 @@ def _solar(settings: Any, pool: str = 'default') -> tuple[str, Decimal]:
 
 def reserve(c: Any, settings: Any, event_id: str, project: str, model: str,
             input_bound: int, output_bound: int, *, force_credit: bool = False,
-            solar_pool: str = 'default') -> dict[str, Any]:
-    if project not in {'poc7', 'poc10', 'poc11', 'poc13'} or model not in RATES:
+            solar_pool: str = 'default', policy: dict | None = None) -> dict[str, Any]:
+    if policy is not None:
+        if project not in {'dot', 'home_chat'} or policy['model'] != model or force_credit or not model.startswith('gpt-'):
+            raise BudgetUnavailable('공통 모델 정책 확인 필요')
+    elif project not in {'poc7', 'poc10', 'poc11', 'poc13', 'poc14'} or model not in RATES:
         raise BudgetUnavailable('지원하지 않는 프로젝트 또는 모델')
+    if project == 'poc14' and (force_credit or model not in {'gpt-5.4', 'gpt-5.4-mini', 'gpt-6.3-astra'}):
+        raise BudgetUnavailable('PoC14 모델 또는 예산 구분 확인 필요')
+    # Only short-context standard pricing is enabled for Astra 6.3.
+    if model == 'gpt-6.3-astra' and input_bound > 64_000:
+        raise BudgetUnavailable('GPT-6.3 Astra 입력 예약 한도 초과')
     if solar_pool not in {'default','key2'} or (solar_pool=='key2' and (project not in {'poc10','poc13'} or not model.startswith('solar-'))):
         raise BudgetUnavailable('Solar 공유 계정·프로젝트 조합 확인 필요')
     if not 8 <= len(event_id) <= 100 or not 0 < input_bound <= 2_000_000 or not 0 < output_bound <= 100_000:
@@ -51,8 +59,10 @@ def reserve(c: Any, settings: Any, event_id: str, project: str, model: str,
         raise BudgetUnavailable('제공사 공통 호출 대기 상태')
     tokens = input_bound + output_bound
     amount = Decimal('0')
-    if model in {'gpt-5.4', 'gpt-5.4-mini'} and not force_credit:
-        kind = 'mini' if model.endswith('-mini') else 'main'
+    daily = policy['group'] if policy is not None else (
+        {'gpt-5.4-mini':'mini', 'gpt-5.4':'main'}.get(model) if not force_credit else None)
+    if daily in {'mini', 'main'}:
+        kind = daily
         cap = daily_limit(settings, kind)
         if cap <= 0: raise BudgetUnavailable('공통 일일 토큰 배정 없음')
         period = str(OpenAIGroupBudget(c, kind).reserve(tokens, cap))
@@ -66,7 +76,8 @@ def reserve(c: Any, settings: Any, event_id: str, project: str, model: str,
             if not current: raise BudgetUnavailable('공통 크레딧 기간 확인 필요')
             period, value, _ = current
             cap = Decimal(str(value)); table = 'openai_credit_grant_usage'
-        ir, out = (Decimal(v) for v in RATES[model])
+        rates = (policy['input'], policy['output']) if policy is not None else RATES[model]
+        ir, out = (Decimal(str(v)) for v in rates)
         if model == "gpt-6-luna" and input_bound > 272_000:
             ir *= 2
         amount = (Decimal(input_bound)*ir*(1 if kind == 'solar' else Decimal('2.5')) + Decimal(output_bound)*out)/1_000_000
@@ -175,4 +186,4 @@ def snapshot(c: Any, settings: Any, solar_pool: str = 'default') -> dict[str, An
                      input_tokens=int(row[0]),output_tokens=int(row[1]),request_count=int(row[2]),
                      note='사용자 확인 무제한 키 · 공용 사용량만 기록 · 비용은 공개 단가 환산 추정치')
     return dict(models=cards,checked_at=now.isoformat(),scope=SCOPE,
-        note='세 서비스의 사용·예약·미확정 사용량을 함께 차감합니다. 외부 호출과 제공사 실제 청구 잔액은 포함하지 않는 시스템 추정치입니다.')
+        note='연동 프로젝트의 사용·예약·미확정 사용량을 함께 차감합니다. 외부 호출과 제공사 실제 청구 잔액은 포함하지 않는 시스템 추정치입니다.')

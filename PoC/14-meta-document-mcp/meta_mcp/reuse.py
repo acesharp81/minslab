@@ -1,10 +1,10 @@
-"""Create a separate review from a sealed job, without another extraction pass."""
+"""Reuse sealed values and look up only unmapped fields in the parsed source blocks."""
 
 from copy import deepcopy
 
 from . import expressions, forms, review
 from .evidence import matches_for
-from .metadata import normalized
+from .metadata import budget_scope, normalized
 from .package import DocumentError
 
 
@@ -57,7 +57,7 @@ def change_rule(job, *, value, **params):
 def draft_summary(job, key, value=None):
     active = expressions.current(job, key)
     if value is None:
-        value = expressions.compose(job, active)
+        value = expressions.compose(job, active, strict=False)
         # Never silently cut a proposed expression. The user can narrow its inputs.
         if len(value) > 500:
             value = ""
@@ -87,7 +87,6 @@ def derive(parent, snapshot_id, hwpx, mapping):
     built_in = hwpx is None
     if built_in:
         hwpx, mapping = brief(inputs, mapping, review.field_rules(parent))
-        inputs = {k: v for k, v in inputs.items() if k in mapping.values()}
     child = review.create(parent["project_id"], None, hwpx)
     rules = review.field_rules(child)
     if (
@@ -97,12 +96,13 @@ def derive(parent, snapshot_id, hwpx, mapping):
             not isinstance(k, str) or k not in ("", "@summary") and k not in inputs
             for k in mapping.values()
         )
-        or not any(mapping.values())
         or list(mapping.values()).count("@summary") > 1
     ):
         raise DocumentError(
             "INVALID_VALUE", "확정값과 새 양식의 연결을 확인하세요. 요약은 한 변수에 연결할 수 있습니다."
         )
+    if built_in or "@summary" not in mapping.values():
+        inputs = {k: v for k, v in inputs.items() if k in mapping.values()}
     child["expires"] = parent["expires"]
     child["sources"] = deepcopy(parent["sources"])
     child["origin"] = {
@@ -113,6 +113,7 @@ def derive(parent, snapshot_id, hwpx, mapping):
         "inputs": inputs,
         "mapping": mapping,
     }
+    originals = review.field_rules(parent)
     for key, src in mapping.items():
         if not src or src == "@summary":
             continue
@@ -125,7 +126,12 @@ def derive(parent, snapshot_id, hwpx, mapping):
             **{k: item[k] for k in ("value", "evidence", "reason")},
         }
         # Only an unchanged field definition or the explicit brief selection inherits approval.
-        original = review.field_rules(parent)[src]
+        original = originals[src]
+        old_scope, new_scope = budget_scope(original["label"]), budget_scope(rules[key]["label"])
+        if old_scope and new_scope and old_scope != new_scope:
+            raise DocumentError(
+                "INVALID_VALUE", "금액 범위가 다른 항목입니다. 새로 검토를 선택하세요.", [key]
+            )
         same = original == rules[key]
         try:
             review.review_field(child, key, edits, confirm=built_in or same)
@@ -134,7 +140,24 @@ def derive(parent, snapshot_id, hwpx, mapping):
                 raise
             review.review_field(child, key, edits, confirm=False)
     child["metrics"]["manual"] = 0
-    child["metrics"]["reused"] = sum(v not in ("", "@summary") for v in mapping.values())
+    unbound = {k: rules[k] for k, src in mapping.items() if not src}
+    child["metrics"].update(
+        mapped=len(child["reviews"]),
+        reused=sum(item["state"] == "confirmed" for item in child["reviews"].values()),
+        rechecked=0,
+        suggested=0,
+    )
+    if unbound:
+        boundaries = [*originals.values(), *rules.values()]
+        for src in child["sources"]:
+            review.add_notices(child, src, unbound)
+            for row in review.read_metadata(src, unbound, boundary_rules=boundaries):
+                if len(child["facts"]) >= review.MAX_FACTS:
+                    raise DocumentError(
+                        "INVALID_VALUE", "후보가 너무 많습니다. 새 양식의 항목을 줄여 주세요."
+                    )
+                child["facts"].append(row)
+        child["metrics"]["suggested"] = sum(bool(matches_for(child, k)) for k in unbound)
     if "@summary" in mapping.values():
         key = next(k for k, v in mapping.items() if v == "@summary")
         if rules[key]["kind"] != "text":

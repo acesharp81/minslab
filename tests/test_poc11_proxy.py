@@ -25,7 +25,16 @@ class InspectionProxyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[0].headers['cookie'],'poc11_session=own')
         self.assertNotIn('x-inspection-admin',seen[0].headers)
         self.assertIn(b'set-cookie',dict(sent[0]['headers']))
+        self.assertIn(b'; Secure',dict(sent[0]['headers'])[b'set-cookie'])
         self.assertEqual(seen[0].content,b'{}')
+    async def test_daily_password_requires_the_shared_site_session(self):
+        path='/poc/image-inspection/api/admin/daily-passwords/reviewer'
+        seen,sent=await self.invoke(path=path)
+        self.assertFalse(seen)
+        self.assertEqual(sent[0]['status'],401)
+        self.assertEqual(dict(sent[0]['headers'])[b'cache-control'],b'no-store')
+        seen,_=await self.invoke(path=path,admin=True)
+        self.assertIn('x-inspection-admin',seen[0].headers)
     async def test_admin_signs_method_path(self):
         seen,_=await self.invoke(admin=True)
         stamp,digest=seen[0].headers['x-inspection-admin'].split(':')

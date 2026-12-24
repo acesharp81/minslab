@@ -25,6 +25,20 @@ class ProjectionCache:
         self.hits = 0
         self.misses = 0
 
+    def configure_report_worker(self) -> None:
+        """Size the long-running review scan without changing the API's budget."""
+        # Each completed report can use two entries (progress and content).
+        # 97 reports occupied ~44 MiB compressed. Keep both limits bounded.
+        with self.lock:
+            self.max_bytes = 64 * 1024 * 1024
+            self.max_entries = 512
+
+    def stats(self) -> dict[str, int]:
+        """Aggregate counters only. Keys and report contents stay in process."""
+        with self.lock:
+            return {"entries": len(self.rows), "compressed_bytes": self.bytes,
+                    "limit_bytes": self.max_bytes, "hits": self.hits, "misses": self.misses}
+
     def get(self, key: Hashable) -> dict[str, Any] | None:
         with self.lock:
             row = self.rows.get(key)

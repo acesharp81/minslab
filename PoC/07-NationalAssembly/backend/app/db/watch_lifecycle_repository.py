@@ -260,16 +260,50 @@ class WatchLifecycleRepository:
         )
         return True
 
+    def boundary_snapshot_cursor(self, boundary_id: Any, cutoff: int) -> int:
+        """Count late detections only at the confirmed lifecycle end, never during recess."""
+        return self.connection.execute(
+            """SELECT GREATEST(%s, MAX(revision.event_cursor),
+                   -- A late match can be in the middle of a final speaker turn.
+                   -- Only include its tail for a verified late Assembly detection.
+                   MAX(broadcast.source_last_event_cursor)
+                       FILTER (WHERE broadcast.source_system='assembly.webcast.go.kr'))
+               FROM watch_meeting_boundaries boundary
+               JOIN live_broadcasts broadcast ON broadcast.id=boundary.broadcast_id
+               JOIN watch_topic_episodes episode ON episode.boundary_id=boundary.id
+               JOIN watch_episode_detections link ON link.episode_id=episode.id
+               JOIN watch_detection_events event ON event.id=link.event_id
+                   AND event.broadcast_id=broadcast.id
+               JOIN transcript_segment_revisions revision ON revision.id=event.revision_id
+               WHERE boundary.id=%s AND boundary.kind='ENDED'
+                 AND boundary.evidence->>'method'='BROADCAST_LIFECYCLE'
+                 AND broadcast.source_system IN ('ktv.go.kr','assembly.webcast.go.kr')
+                 AND broadcast.lifecycle_status='ENDED' AND boundary.occurred_at=broadcast.ended_at
+                 AND NOT EXISTS (SELECT 1 FROM watch_broadcast_signals s
+                                 WHERE s.broadcast_id=broadcast.id AND s.state='RECESS')
+                 AND NOT EXISTS (SELECT 1 FROM watch_meeting_boundaries correction
+                                 WHERE correction.broadcast_id=broadcast.id AND correction.kind='RECESS'
+                                 AND correction.cutoff_cursor=boundary.cutoff_cursor
+                                 AND correction.occurred_at>=boundary.occurred_at)
+                 AND revision.event_cursor>%s""", (cutoff, boundary_id, cutoff),
+        ).fetchone()[0]
+
     def utterances(
         self, broadcast_id: Any, lifecycle: str, *, cutoff: int | None = None
     ) -> list[dict[str, Any]]:
+        from .caption_policy import transcript_source
         rows = self.connection.execute(
-            """SELECT DISTINCT ON(s.id) s.id,r.id,s.broadcast_id,r.event_cursor,r.text,r.speaker_label,
-                      r.is_final,r.received_at,r.source_payload
-               FROM transcript_segments s JOIN transcript_segment_revisions r ON r.segment_id=s.id
-               WHERE s.broadcast_id=%s AND (%s::bigint IS NULL OR r.event_cursor<=%s)
-               ORDER BY s.id,r.event_cursor DESC""",
-            (broadcast_id, cutoff, cutoff),
+            f"""SELECT s.id,r.id,s.broadcast_id,r.event_cursor,r.text,r.speaker_label,
+                      r.is_final,r.received_at,r.source_payload,s.source_segment_id
+               FROM transcript_segments s JOIN live_broadcasts b ON b.id=s.broadcast_id
+               JOIN LATERAL (
+                   SELECT rev.* FROM transcript_segment_revisions rev
+                   WHERE rev.segment_id=s.id AND (%s::bigint IS NULL OR rev.event_cursor<=%s)
+                   ORDER BY rev.event_cursor DESC LIMIT 1
+               ) r ON true
+               WHERE s.broadcast_id=%s AND {transcript_source('b', 's')}
+               ORDER BY s.id""",
+            (cutoff, cutoff, broadcast_id),
         ).fetchall()
         columns = (
             "segment_id",
@@ -280,7 +314,7 @@ class WatchLifecycleRepository:
             "speaker_label",
             "is_final",
             "received_at",
-            "source_payload",
+            "source_payload", "source_segment_id",
         )
         segments = [dict(zip(columns, row, strict=True)) for row in rows]
         for item in segments:
@@ -331,10 +365,27 @@ class WatchLifecycleRepository:
                AND (b.source_system <> 'assembly.webcast.go.kr'
                     OR b.ended_at <= %s - interval '5 minutes')""", (now,),
         ).fetchall()
-        for broadcast_id, at in ended:
+        from .watch_reuse import pending_ends
+        for broadcast_id, at in pending_ends(self.connection, ended):
             self.record_boundary(
                 broadcast_id, "ENDED", at, {"method": "BROADCAST_LIFECYCLE"}
             )
+        # A detection can arrive after the final lifecycle boundary already exists.
+        self.connection.execute(
+            """UPDATE watch_topic_episodes e SET status='WAITING', boundary_id=boundary.id
+               FROM watch_sessions s JOIN live_broadcasts b ON b.id=s.broadcast_id
+               JOIN watch_meeting_boundaries boundary ON boundary.broadcast_id=b.id
+               WHERE e.session_id=s.id AND e.status='OPEN' AND b.source_system IN ('ktv.go.kr','assembly.webcast.go.kr')
+                 AND b.lifecycle_status='ENDED' AND boundary.kind='ENDED'
+                 AND boundary.evidence->>'method'='BROADCAST_LIFECYCLE'
+                 AND boundary.occurred_at=b.ended_at AND e.started_cursor>boundary.cutoff_cursor
+                 AND NOT EXISTS (SELECT 1 FROM watch_meeting_boundaries correction
+                                 WHERE correction.broadcast_id=b.id AND correction.kind='RECESS'
+                                 AND correction.cutoff_cursor=boundary.cutoff_cursor
+                                 AND correction.occurred_at>=boundary.occurred_at)
+                 AND NOT EXISTS (SELECT 1 FROM watch_broadcast_signals signal
+                                 WHERE signal.broadcast_id=b.id AND signal.state='RECESS')"""
+        )
         rows = self.connection.execute(
             """SELECT e.id,e.session_id,e.started_cursor,e.status,e.boundary_id,
                       s.subscriber_id,s.broadcast_id,r.enabled,r.kakao_enabled,r.current_revision,e.rule_revision,
@@ -346,6 +397,7 @@ class WatchLifecycleRepository:
         ).fetchall()
         completed = 0
         snapshots: dict[tuple[Any, Any], list[dict[str, Any]]] = {}
+        boundary_cursors = {}
         subscribers = set()
         for (
             episode_id,
@@ -371,6 +423,23 @@ class WatchLifecycleRepository:
                     "UPDATE watch_topic_episodes SET status='CANCELED',closed_at=%s WHERE id=%s",
                     (now, episode_id),
                 )
+                continue
+            if boundary_id and source in {"ktv.go.kr", "assembly.webcast.go.kr"} and lifecycle == "ENDED":
+                if boundary_id not in boundary_cursors:
+                    boundary_cursors[boundary_id] = self.boundary_snapshot_cursor(boundary_id, cutoff)
+                cutoff = boundary_cursors[boundary_id]
+            # A snapshot cannot contain a detected segment without any revision at
+            # its boundary. Preserve WAITING and recheck on the next maintenance pass.
+            if cutoff is not None and self.connection.execute(
+                """SELECT EXISTS (
+                       SELECT 1 FROM watch_episode_detections link
+                       JOIN watch_detection_events event ON event.id=link.event_id
+                       WHERE link.episode_id=%s AND NOT EXISTS (
+                           SELECT 1 FROM transcript_segment_revisions r
+                           WHERE r.segment_id=event.segment_id AND r.event_cursor<=%s
+                       )
+                   )""", (episode_id, cutoff),
+            ).fetchone()[0]:
                 continue
             snapshot_key = (broadcast_id, cutoff)
             if snapshot_key not in snapshots:
@@ -454,26 +523,45 @@ class WatchLifecycleRepository:
             if t["points"]
         )
 
+    def _closed_episodes(self, broadcast_id: Any, subscriber_id: Any,
+                         cutoff: int, boundary_id: Any) -> list:
+        episodes = self.connection.execute(
+            """SELECT e.status,e.details,e.session_id,r.kakao_enabled,e.rule_revision,r.current_revision
+               FROM watch_topic_episodes e JOIN watch_sessions s ON s.id=e.session_id JOIN watch_rules r ON r.id=s.rule_id
+               WHERE s.broadcast_id=%s AND s.subscriber_id=%s AND (e.started_cursor<=%s OR e.boundary_id=%s) AND r.enabled""",
+            (broadcast_id, subscriber_id, cutoff, boundary_id),
+        ).fetchall()
+        active = [e for e in episodes if e[0] != "CANCELED" and e[4] == e[5]]
+        return active if all(e[0] == "CLOSED" for e in active) else []
+
     def finalize_boundaries(self, now: datetime) -> int:
         from .watch_repository import WatchRepository
 
-        rows = self.connection.execute(
+        from .watch_reuse import already_waiting, eligible_boundaries, unresolved_subscribers
+
+        rows, batched = eligible_boundaries(
+            self.connection,
             """SELECT DISTINCT boundary.id,boundary.broadcast_id,boundary.kind,boundary.occurred_at,boundary.cutoff_cursor,
                       s.subscriber_id,b.source_system,b.title
                FROM watch_meeting_boundaries boundary JOIN live_broadcasts b ON b.id=boundary.broadcast_id
                JOIN watch_sessions s ON s.broadcast_id=b.id JOIN watch_topic_episodes e ON e.session_id=s.id
                JOIN watch_rules r ON r.id=s.rule_id
-               WHERE r.enabled AND e.started_cursor <= boundary.cutoff_cursor
+               WHERE r.enabled AND (e.started_cursor <= boundary.cutoff_cursor OR e.boundary_id=boundary.id)
                  AND NOT (boundary.kind='ENDED' AND boundary.evidence->>'method'='BROADCAST_LIFECYCLE'
                    AND EXISTS (SELECT 1 FROM watch_meeting_boundaries corrected
                      WHERE corrected.broadcast_id=boundary.broadcast_id AND corrected.kind='RECESS'
                      AND corrected.cutoff_cursor=boundary.cutoff_cursor
                      AND corrected.occurred_at>=boundary.occurred_at))
                  AND NOT EXISTS (SELECT 1 FROM watch_dispatches d
-                   WHERE d.dedupe_key='boundary:' || boundary.id::text || ':' || s.subscriber_id::text)""",
-        ).fetchall()
+                   WHERE d.dedupe_key='boundary:' || boundary.id::text || ':' || s.subscriber_id::text)
+               ORDER BY boundary.id, s.subscriber_id""",
+        )
         count = 0
         subscribers = set()
+        cached_boundary = None
+        caption_cursor = 0
+        utterances = None
+        blocked: set = set()
         for (
             boundary_id,
             broadcast_id,
@@ -484,18 +572,27 @@ class WatchLifecycleRepository:
             source,
             title,
         ) in rows:
-            episodes = self.connection.execute(
-                """SELECT e.status,e.details,e.session_id,r.kakao_enabled,e.rule_revision,r.current_revision
-                   FROM watch_topic_episodes e JOIN watch_sessions s ON s.id=e.session_id JOIN watch_rules r ON r.id=s.rule_id
-                   WHERE s.broadcast_id=%s AND s.subscriber_id=%s AND e.started_cursor<=%s AND r.enabled""",
-                (broadcast_id, subscriber_id, cutoff),
-            ).fetchall()
-            active = [e for e in episodes if e[0] != "CANCELED" and e[4] == e[5]]
-            if not active or any(e[0] != "CLOSED" for e in active):
-                continue
+            boundary_cutoff = cutoff
+            if not batched:
+                active = self._closed_episodes(broadcast_id, subscriber_id, cutoff, boundary_id)
+                if not active:
+                    continue
             # Re-project all eligible detections up to this boundary so the same
             # topic discussed again later is merged with its earlier statements.
-            utterances = self.utterances(broadcast_id, "ENDED", cutoff=cutoff)
+            # The caption snapshot is common to all subscribers; detections and
+            # notification contents below remain scoped to each subscriber.
+            if cached_boundary != boundary_id:
+                caption_cursor = (self.boundary_snapshot_cursor(boundary_id, cutoff)
+                                  if kind == "ENDED" and source in {"ktv.go.kr", "assembly.webcast.go.kr"} else cutoff)
+                blocked = (unresolved_subscribers(self.connection, boundary_id, broadcast_id, caption_cursor)
+                           if batched and kind == "ENDED" and source == "assembly.webcast.go.kr" else set())
+                utterances = None
+                cached_boundary = boundary_id
+            if already_waiting(blocked, subscriber_id):
+                continue
+            if utterances is None:
+                utterances = self.utterances(broadcast_id, "ENDED", cutoff=caption_cursor)
+            cutoff = caption_cursor
             detected = {
                 str(r[0])
                 for r in self.connection.execute(
@@ -517,10 +614,16 @@ class WatchLifecycleRepository:
             start = min(int(u["first_cursor"]) for u in matched)
             scope = [u for u in utterances if int(u["last_cursor"]) >= start]
             if any(not u.get("ready") for u in scope):
+                blocked.add(subscriber_id)
                 continue
             topics = rank_topics(topic_projection(utterances, detected))
             if not topics:
                 continue
+            if batched:
+                # Keep the same session selection and recheck eligibility before dispatch.
+                active = self._closed_episodes(broadcast_id, subscriber_id, boundary_cutoff, boundary_id)
+                if not active:
+                    continue
             kakao_detected = {
                 str(r[0])
                 for r in self.connection.execute(
@@ -548,6 +651,7 @@ class WatchLifecycleRepository:
                     "boundary_kind": kind,
                     "authority": "LIVE",
                     "as_of": occurred_at.isoformat(),
+                    "caption_cutoff_cursor": cutoff,
                     "kakao_body": self.topic_body(kakao_topics),
                 },
                 source_system=source,

@@ -4,6 +4,7 @@ A monthly total is compared as a full year only when January–December are all
 present. Housing inventory, policy targets, and announcement counts stay separate.
 """
 import csv
+from .csv_cells import spreadsheet_cell
 import io
 from collections import defaultdict
 
@@ -135,12 +136,13 @@ def annual_supply_csv(data):
         for metric in data["metrics"]:
             cell = item["metrics"][metric]
             breakdown = cell.get("breakdown", {})
-            writer.writerow({"region": item["region"], "year": item["year"], "metric": metric,
+            row = {"region": item["region"], "year": item["year"], "metric": metric,
                              "units": cell["units"], "periods": cell["periods"],
                              "expected_periods": cell["expected_periods"], "complete": cell["complete"],
                              "through_period": cell["through_period"], "change_yoy_units": cell["change_yoy_units"],
                              "change_yoy_pct": cell["change_yoy_pct"], "sale_units": breakdown.get("분양"),
                              "rental_units": breakdown.get("임대"), "cooperative_units": breakdown.get("조합"),
                              "net_change_reference": item.get("net_change_reference"),
-                             "source_url": cell.get('source_url') or data["sources"][metric]})
+                             "source_url": cell.get('source_url') or data["sources"][metric]}
+            writer.writerow({key: spreadsheet_cell(value) for key, value in row.items()})
     return "\ufeff" + buffer.getvalue()

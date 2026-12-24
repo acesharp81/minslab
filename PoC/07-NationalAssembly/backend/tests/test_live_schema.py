@@ -32,6 +32,14 @@ class LiveSchemaTests(unittest.TestCase):
         self.assertIn("event_cursor bigint GENERATED ALWAYS AS IDENTITY", sql)
         self.assertIn("transcript_revisions_event_cursor_idx", sql)
 
+    def test_transcript_lookup_uses_indexed_version_bound(self):
+        import inspect
+        from app.db.live_repository import LiveRepository
+        text = inspect.getsource(LiveRepository._transcript_snapshot)
+        self.assertIn("MAX(source_last_event_cursor)", text)
+        self.assertIn("r.event_cursor <= %s", text)
+        self.assertIn("ORDER BY r.event_cursor DESC LIMIT 1", text)
+
     def test_report_reads_use_denormalized_broadcast_cursor(self):
         project = Path(__file__).parents[2]
         migration = (

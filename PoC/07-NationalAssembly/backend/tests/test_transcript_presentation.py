@@ -147,3 +147,21 @@ class TranscriptPresentationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveCaptionWindowTests(unittest.TestCase):
+    def test_unlabelled_monologue_preserves_every_source_and_stable_prefix(self):
+        now = datetime(2026, 12, 22, tzinfo=timezone.utc)
+        rows = [dict(segment_id=str(i), revision_id=str(i), source_segment_id=f"smi-{i}",
+                     cursor=i, broadcast_id="b", text="발언입니다.", is_final=True,
+                     received_at=now+timedelta(seconds=i*3)) for i in range(961)]
+        turns = group_transcript_segments(rows, include_segment_ends=True)
+        self.assertEqual(len(turns), 25)
+        self.assertEqual(turns[0]["content_hash"], group_transcript_segments(rows[:50])[0]["content_hash"])
+        self.assertEqual([s for t in turns for s in t["segment_ids"]], [r["segment_id"] for r in rows])
+        self.assertTrue(all(t["segment_ends"][-1] == len(t["text"]) for t in turns))
+        rows[1]["text"] = "-다음 의원입니다."
+        self.assertEqual(group_transcript_segments(rows[:10])[0]["segment_count"], 1)
+        for row in rows:
+            row["received_at"] -= timedelta(days=2)
+        self.assertEqual(len(group_transcript_segments(rows)), 1)

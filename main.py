@@ -19,15 +19,24 @@ from urllib import error as url_error
 from urllib import parse as url_parse
 from urllib import request as url_request
 
+import home_chat
+import shared_gpt
+import dot_web
 from poc10_proxy import proxy_home
 from poc11_proxy import proxy_inspection
-from admin_auth import ADMIN_AUTH, SESSION_COOKIE
-from admin_page import ADMIN_HTML
+from admin_auth import ADMIN_AUTH, SESSION_COOKIE, cookie_value
+from admin_page import GOOGLE_LOGIN_HTML, dashboard_html
+import google_admin
+import field_admin
 from analytics_store import analytics_status, get_analytics_summary, get_latest_system_metrics, get_system_metric_history, increment_local_llm_calls, list_analytics_visits, purge_old_analytics_events, record_system_metrics, record_visit
 from chunking_compare import DEFAULT_CHAT_MODEL, chunk_document, compare_legacy_tables, compare_tables, embed_plan, extract_hwpx_payload
 from env_utils import env_first, load_project_env
 from portfolio_loader import poc_projects_as_json, projects_as_json
-from presentation_loader import load_presentations, presentation_file, presentations_as_json, save_presentation, update_presentation
+from presentation_loader import (
+    VIDEO_TYPES, load_presentations, presentation_source, presentations_as_json,
+    save_presentation, update_presentation,
+)
+from presentation_video import VideoTooLarge, receive_video, stream_video
 from runtime_monitor import drain_http_window, observe_http_request
 from supabase_store import is_configured as supabase_configured
 from supabase_store import list_history, save_history
@@ -616,6 +625,13 @@ HTML_PAGE = r"""
     @media(max-width:900px){.report-draft-grid{grid-template-columns:1fr}.report-draft-meta{grid-template-columns:1fr 1fr 1fr}}
     @media(max-width:560px){.report-draft-head{display:grid}.report-draft-model-row,.report-draft-option-grid,.report-draft-meta{grid-template-columns:1fr}.report-draft-option-button,.report-draft-generate{width:100%}}
 
+    .presentation-video{display:block;width:100%;max-height:74vh;aspect-ratio:16/9;object-fit:contain;background:#111;border-radius:14px}
+    .presentation-video:fullscreen{max-height:none;height:100%;border-radius:0}
+    .video-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+    .video-actions button,.video-actions a{padding:11px 16px;border-radius:10px;border:1px solid #d6d4ca;background:#fffdf6;color:#171916;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer;text-decoration:none;line-height:1.4}
+    .video-actions button{background:#171916;color:#dfff56;border-color:#171916}
+    .video-actions :is(button,a):hover{box-shadow:0 0 0 2px #b5cc4b}
+    .video-actions [role=status]{margin-right:auto;color:#656a60;font-size:13px}
     .field-inspection-lab{display:grid;gap:14px;min-width:0}
     .field-inspection-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px;border:1px solid #ddd9cf;border-radius:16px;background:#fcfbf7}
     .field-inspection-toolbar strong{display:block;font-size:15px}
@@ -623,6 +639,11 @@ HTML_PAGE = r"""
     .field-inspection-open{flex:none;padding:10px 14px;border-radius:12px;background:#171916;color:#dfff56;text-decoration:none;font-size:12px;font-weight:800}
     .field-inspection-frame-wrap{overflow:hidden;border:1px solid #d8d5ca;border-radius:18px;background:#eef0f8;box-shadow:0 16px 40px rgba(24,28,38,.12)}
     .field-inspection-frame{display:block;width:100%;height:clamp(720px,80vh,1080px);border:0;background:#f7f7fb}
+    .pause-notice{width:min(430px,92vw);padding:28px;border:0;border-radius:18px;color:#102d2b;background:white;box-shadow:0 18px 60px #102d2b38;word-break:keep-all}
+    .pause-notice::backdrop{background:#102d2b80}
+    .pause-notice h2{margin:12px 0;font-size:23px}
+    .pause-notice p{line-height:1.7;color:#48615a}
+    .pause-notice button{width:100%;padding:13px;border:0;border-radius:10px;background:#12483e;color:white;cursor:pointer;font-weight:700}
     .field-inspection-policy{padding:12px 15px;border-radius:14px;background:#fff7dc;color:#775b00;font-size:12px;line-height:1.65}
     .night-lights-timeline{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 15px;border:1px solid #d8d5ca;border-radius:16px;background:#171916;color:#f6f7ef}
     .night-lights-play{min-width:92px;padding:10px 14px;border:1px solid #dfff56;border-radius:11px;background:#dfff56;color:#171916;font-weight:900;cursor:pointer}.night-lights-play.is-playing{background:transparent;color:#dfff56}
@@ -701,10 +722,10 @@ HTML_PAGE = r"""
     @media(max-width:640px){.safe-agent-preset-form{grid-template-columns:1fr 1fr}.safe-agent-preset-form label{grid-column:1/-1}.safe-agent-map-label{left:12px;right:12px;bottom:54px}.safe-agent-map-legend{left:12px;right:12px;justify-content:center}}
     .safe-agent-data-bar{border:1px solid #d8d4ca;border-radius:16px;background:#fffdf6;overflow:hidden}.safe-agent-data-head{display:flex;justify-content:space-between;gap:14px;align-items:center;padding:16px;border-bottom:1px solid #e5e1d6;background:#fbfaf5;cursor:pointer}.safe-agent-data-head strong{display:block;font-size:16px}.safe-agent-data-head small{display:block;margin-top:5px;color:#777d73;font-size:12px}.safe-agent-data-actions{display:flex;gap:8px;flex-wrap:wrap}.safe-agent-data-actions button{min-height:38px;padding:0 12px;border:1px solid #171916;border-radius:10px;background:#fffdf6;color:#171916;font-size:12px;font-weight:800;cursor:pointer}.safe-agent-data-actions button.primary{background:#171916;color:#dfff56}.safe-agent-data-actions button:disabled{opacity:.45;cursor:wait}.safe-agent-log-toggle{background:#efede5!important;color:#555b52!important;border-color:#d8d4ca!important}.safe-agent-data-log{display:block;width:100%;height:118px;border:0;border-radius:0;padding:14px;background:#1c1f1b;color:#e9ece6;font:12px/1.65 ui-monospace,monospace;resize:vertical}.safe-agent-data-bar.is-collapsed .safe-agent-data-head{border-bottom:0}.safe-agent-data-bar.is-collapsed .safe-agent-data-log{display:none}.safe-agent-refresh{min-height:44px;padding:0 14px;border:1px solid #171916;border-radius:12px;background:#fffdf6;color:#171916;font-weight:800;cursor:pointer}.safe-agent-refresh:disabled{opacity:.5;cursor:wait}.safe-agent-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.safe-agent-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.safe-agent-actions .safe-agent-run{flex:0 0 auto}@media(max-width:640px){.safe-agent-data-head{display:grid}.safe-agent-data-actions{display:grid;grid-template-columns:1fr 1fr}.safe-agent-data-actions button{width:100%}}
     .code-wrap{margin:16px 0 30px;border-radius:14px;overflow:hidden;background:#1c1f1b}.code-head{display:flex;justify-content:space-between;padding:12px 16px;color:#aab0a6;border-bottom:1px solid #383c36;font:12px monospace}.copy-code{border:0;background:transparent;color:#dfff56;cursor:pointer}pre{margin:0;padding:22px;overflow:auto;color:#e9ece6;font:13px/1.75 monospace}.next-note{padding:20px;border-left:4px solid #7054ef;background:#f0edff;color:#5540b9}
-    .chat-home{height:calc(100vh - 68px);min-height:620px;display:grid;grid-template-columns:260px 1fr}.chat-sidebar{padding:22px 16px;border-right:1px solid #d6d4ca;display:flex;flex-direction:column;gap:18px;background:#ebe9e0}.new-chat{width:100%;padding:13px 15px;border:1px solid #171916;border-radius:12px;background:#171916;color:white;font-weight:700;cursor:pointer;display:flex;justify-content:space-between}.new-chat:hover{box-shadow:4px 4px 0 #dfff56}.chat-history-label{font:11px monospace;color:#777c73;margin:8px}.history-item{padding:12px;border-radius:10px;font-size:13px;background:#fffdf6;border:1px solid #dad8ce}.chat-sidebar-note{margin-top:auto;padding:14px;border-top:1px solid #d1cfc5;color:#747970;font-size:11px;line-height:1.6}.chat-main{min-width:0;display:grid;grid-template-rows:auto 1fr auto;max-height:calc(100vh - 68px)}.chat-toolbar{height:66px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d6d4ca}.model-select{min-width:210px;padding:10px 13px;border:1px solid #c9c7bd;border-radius:10px;background:#fffdf6;color:#171916;font-weight:700}.ollama-status{display:flex;gap:8px;align-items:center;color:#687066;font-size:12px}.ollama-status i{width:8px;height:8px;border-radius:50%;background:#67c35b;box-shadow:0 0 0 4px #dff0da}
+    .chat-home{height:calc(100vh - 68px);min-height:620px;display:grid;grid-template-columns:260px 1fr}.chat-sidebar{padding:22px 16px;border-right:1px solid #d6d4ca;display:flex;flex-direction:column;gap:18px;background:#ebe9e0}.new-chat{width:100%;padding:13px 15px;border:1px solid #171916;border-radius:12px;background:#171916;color:white;font-weight:700;cursor:pointer;display:flex;justify-content:space-between}.new-chat:hover{box-shadow:4px 4px 0 #dfff56}.chat-history-label{font:11px monospace;color:#777c73;margin:8px}.history-item{padding:12px;border-radius:10px;font-size:13px;background:#fffdf6;border:1px solid #dad8ce}.chat-sidebar-note{margin-top:auto;padding:14px;border-top:1px solid #d1cfc5;color:#747970;font-size:11px;line-height:1.6}.chat-main{min-width:0;display:grid;grid-template-rows:auto 1fr auto;max-height:calc(100vh - 68px)}.chat-toolbar{height:66px;padding:0 28px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #d6d4ca}.model-select{min-width:210px;padding:10px 13px;border:1px solid #c9c7bd;border-radius:10px;background:#fffdf6;color:#171916;font-weight:700}
     .messages{overflow-y:auto;padding:38px max(28px,calc((100% - 820px)/2));scroll-behavior:smooth}.empty-chat{text-align:center;min-height:100%;display:grid;place-content:center}.ai-mark{width:64px;height:64px;margin:0 auto 22px;display:grid;place-items:center;border-radius:22px;background:#7054ef;color:white;font-size:28px;box-shadow:8px 8px 0 #dfff56}.empty-chat h1{font-size:clamp(34px,4vw,52px);margin:0 0 12px}.suggestions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:30px;max-width:640px}.suggestion{padding:15px;text-align:left;border:1px solid #d2d0c6;border-radius:12px;background:#fffdf6;cursor:pointer;color:#555b52}.suggestion:hover{border-color:#171916;transform:translateY(-2px)}.message{display:grid;grid-template-columns:38px minmax(0,1fr);gap:14px;margin-bottom:28px}.avatar{width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:#171916;color:white;font-size:13px}.message.user .avatar{background:#dfff56;color:#171916}.message-body{padding-top:5px;line-height:1.8;white-space:pre-wrap;word-break:break-word}.message-role{font-size:12px;font-weight:800;margin-bottom:6px}.typing{color:#747970}.composer-area{padding:16px max(28px,calc((100% - 820px)/2)) 24px}.composer{display:grid;grid-template-columns:1fr 46px;gap:10px;padding:10px 10px 10px 18px;border:1px solid #aaa99f;border-radius:18px;background:#fffdf6;box-shadow:0 10px 30px rgba(30,32,28,.08)}.composer:focus-within{border-color:#7054ef}.composer textarea{border:0;outline:0;resize:none;background:transparent;min-height:26px;max-height:130px;font:15px/1.65 inherit}.send-button{width:44px;height:44px;border:0;border-radius:13px;background:#171916;color:#dfff56;cursor:pointer;font-size:18px}.send-button:disabled{opacity:.35}.composer-hint{text-align:center;color:#888d84;font-size:10px;margin-top:9px}
     .home-view>.hero,.home-view>.section,.home-view>.ethics{display:none}
-    .ollama-status{display:none!important}.process-box{margin-top:13px;border:1px solid #d7d5cb;border-radius:12px;background:#efede5;overflow:hidden;max-width:650px;transition:.18s}.process-box summary{padding:10px 13px;cursor:pointer;font-size:12px;font-weight:700;color:#62675e;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}.process-box summary::-webkit-details-marker{display:none}.process-box summary::before{content:'▸';margin-right:8px;color:#7054ef}.process-box[open] summary::before{content:'▾'}.process-box.live{border-color:#cfc9ff;box-shadow:0 10px 24px rgba(112,84,239,.08)}.process-box.live summary{background:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,0))}.process-box.compact{background:#f4f2eb;border-color:#ddd8c9;box-shadow:none}.process-box.compact summary{padding:9px 13px}.process-box.compact .process-inner{display:none}.process-summary{display:inline-flex;align-items:center;gap:8px;min-width:0}.process-toggle{margin-left:auto;padding:4px 8px;border:1px solid #d7d5cb;border-radius:999px;background:#fffdf6;color:#61665e;font:10px ui-monospace,monospace}.process-box.live .process-toggle{background:#f2eeff;border-color:#d4cbff;color:#5f46cf}.process-meta{color:#8a8f86;font:10px ui-monospace,monospace;white-space:nowrap}.process-inner{max-height:190px;overflow:auto;padding:0 14px 12px;border-top:1px solid #d7d5cb}.process-log{display:grid;gap:2px;padding:8px 0}.process-step{display:flex;gap:9px;align-items:flex-start;padding:7px 0;font-size:11px;color:#6f756c;line-height:1.55}.process-step i{width:7px;height:7px;flex:0 0 auto;margin-top:5px;border-radius:50%;background:#aaa}.process-step.done i{background:#62be55}.process-step.active i{background:#7054ef;box-shadow:0 0 0 4px rgba(112,84,239,.12)}.process-step.muted{opacity:.72}.process-step.error i{background:#ef6048}.references{padding-top:8px;border-top:1px dashed #d0cec4;font-size:11px;color:#777d73}.references a{color:#5f46cf;word-break:break-all}.typing .message-body{position:relative;min-height:1.8em}.typing.streaming .message-body::after{content:'';display:inline-block;width:9px;height:1.1em;margin-left:3px;vertical-align:-2px;border-radius:2px;background:#7054ef;animation:blinkCursor .9s steps(1,end) infinite}.typing.streaming.done .message-body::after{display:none}@keyframes blinkCursor{50%{opacity:0}}
+    .process-box{margin-top:13px;border:1px solid #d7d5cb;border-radius:12px;background:#efede5;overflow:hidden;max-width:650px;transition:.18s}.process-box summary{padding:10px 13px;cursor:pointer;font-size:12px;font-weight:700;color:#62675e;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}.process-box summary::-webkit-details-marker{display:none}.process-box summary::before{content:'▸';margin-right:8px;color:#7054ef}.process-box[open] summary::before{content:'▾'}.process-box.live{border-color:#cfc9ff;box-shadow:0 10px 24px rgba(112,84,239,.08)}.process-box.live summary{background:linear-gradient(180deg,rgba(255,255,255,.38),rgba(255,255,255,0))}.process-box.compact{background:#f4f2eb;border-color:#ddd8c9;box-shadow:none}.process-box.compact summary{padding:9px 13px}.process-box.compact .process-inner{display:none}.process-summary{display:inline-flex;align-items:center;gap:8px;min-width:0}.process-toggle{margin-left:auto;padding:4px 8px;border:1px solid #d7d5cb;border-radius:999px;background:#fffdf6;color:#61665e;font:10px ui-monospace,monospace}.process-box.live .process-toggle{background:#f2eeff;border-color:#d4cbff;color:#5f46cf}.process-meta{color:#8a8f86;font:10px ui-monospace,monospace;white-space:nowrap}.process-inner{max-height:190px;overflow:auto;padding:0 14px 12px;border-top:1px solid #d7d5cb}.process-log{display:grid;gap:2px;padding:8px 0}.process-step{display:flex;gap:9px;align-items:flex-start;padding:7px 0;font-size:11px;color:#6f756c;line-height:1.55}.process-step i{width:7px;height:7px;flex:0 0 auto;margin-top:5px;border-radius:50%;background:#aaa}.process-step.done i{background:#62be55}.process-step.active i{background:#7054ef;box-shadow:0 0 0 4px rgba(112,84,239,.12)}.process-step.muted{opacity:.72}.process-step.error i{background:#ef6048}.references{padding-top:8px;border-top:1px dashed #d0cec4;font-size:11px;color:#777d73}.references a{color:#5f46cf;word-break:break-all}.typing .message-body{position:relative;min-height:1.8em}.typing.streaming .message-body::after{content:'';display:inline-block;width:9px;height:1.1em;margin-left:3px;vertical-align:-2px;border-radius:2px;background:#7054ef;animation:blinkCursor .9s steps(1,end) infinite}.typing.streaming.done .message-body::after{display:none}@keyframes blinkCursor{50%{opacity:0}}
     .chat-home{grid-template-columns:260px minmax(0,1fr) 290px}.source-panel{border-left:1px solid #d6d4ca;background:#ebe9e0;padding:22px 16px;overflow-y:auto}.source-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}.source-head h2{margin:0;font-size:14px}.source-count{min-width:24px;height:24px;padding:0 7px;display:grid;place-items:center;border-radius:99px;background:#171916;color:#dfff56;font:11px monospace}.source-empty{margin-top:70px;text-align:center;color:#7a7f76;font-size:12px;line-height:1.7}.source-empty i{width:45px;height:45px;margin:0 auto 14px;display:grid;place-items:center;border:1px solid #c8c6bc;border-radius:14px;font-size:19px;font-style:normal}.source-card{display:block;margin-bottom:10px;padding:14px;border:1px solid #d3d1c7;border-radius:12px;background:#fffdf6;text-decoration:none;transition:.18s}.source-card:hover{border-color:#171916;transform:translateY(-2px)}.source-type{display:inline-block;margin-bottom:8px;padding:4px 7px;border-radius:99px;background:#eeeaff;color:#6045d4;font:10px monospace}.source-card strong{display:block;font-size:13px;line-height:1.45}.source-card small{display:block;margin-top:7px;color:#858a81;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.source-note{margin-top:16px;padding:12px;border-top:1px solid #d1cfc5;color:#858a81;font-size:10px;line-height:1.6}
     .model-settings{margin-bottom:14px;border:1px solid #d1cfc5;border-radius:12px;background:#fffdf6;overflow:hidden}.model-settings summary{padding:12px;cursor:pointer;font-size:12px;font-weight:800}.model-settings label{display:block;padding:0 12px 11px;color:#73786f;font-size:11px}.model-settings textarea,.model-settings select{width:100%;margin-top:6px;padding:9px;border:1px solid #d2d0c6;border-radius:8px;background:white;font:12px/1.5 inherit;resize:vertical}.model-settings button,.attachment-box>button{width:calc(100% - 24px);margin:0 12px 12px;padding:9px;border:0;border-radius:8px;background:#171916;color:white;font-size:11px;font-weight:700;cursor:pointer}.attachment-box{margin-bottom:18px;padding:12px 0;border:1px dashed #bbb9ae;border-radius:12px}.attachment-box>button{background:#7054ef}.attachment-box small{display:block;padding:0 12px;color:#858a81;font-size:9px}.file-chip{display:flex;justify-content:space-between;gap:8px;margin:0 12px 7px;padding:7px 9px;border-radius:7px;background:#fffdf6;font-size:10px}.file-chip button{border:0;background:transparent;color:#ef6048;cursor:pointer}
     .composer{grid-template-columns:38px 1fr 46px;padding-left:10px}.composer-attach{width:36px;height:36px;align-self:center;border:0;border-radius:10px;background:#efede5;color:#5f655c;cursor:pointer;font-size:17px}.composer-attach:hover{background:#e4e0ff;color:#6045d4}.composer-files{display:none;margin-bottom:8px;padding:8px 10px;border:1px solid #d6d4ca;border-radius:12px;background:#ebe9e0}.composer-files.active{display:block}.composer-files-head{display:flex;justify-content:space-between;margin:0 3px 7px;color:#696f66;font-size:10px}.composer-files .file-chip{display:inline-flex;margin:3px;padding:6px 8px;border:1px solid #d4d1c8}.attachment-box{display:none}
@@ -714,7 +735,7 @@ HTML_PAGE = r"""
     @media(max-width:900px){.chat-home{grid-template-columns:220px minmax(0,1fr)}.source-panel{display:none}}
     @media(max-width:800px){.nav-links{display:none}.hero,.head,.theory,.ethics{grid-template-columns:1fr}.hero-art{max-width:430px;width:100%;margin:auto}.steps{grid-template-columns:1fr 1fr}.topics{grid-template-columns:1fr}.head p{justify-self:start}.ethics{gap:15px}}
     @media(max-width:800px){.portfolio-layout{grid-template-columns:1fr}.side-menu{position:static}.project-list{display:flex;overflow:auto}.project-button{min-width:190px}.feature-grid{grid-template-columns:1fr}}
-    @media(max-width:800px){.chat-home{grid-template-columns:1fr}.chat-sidebar{display:none}.chat-toolbar{padding:0 15px}.messages,.composer-area{padding-left:16px;padding-right:16px}.suggestions{grid-template-columns:1fr}.ollama-status span{display:none}}
+    @media(max-width:800px){.chat-home{grid-template-columns:1fr}.chat-sidebar{display:none}.chat-toolbar{padding:0 15px}.messages,.composer-area{padding-left:16px;padding-right:16px}.suggestions{grid-template-columns:1fr}}
     @media(max-width:520px){.steps{grid-template-columns:1fr}.step{border-right:0;border-bottom:1px solid #41453f;min-height:auto}.flow{padding:20px 6px}.node{width:74px;height:74px}.hero h1{font-size:43px}}
     /* Responsive layout hardening */
     img,svg,canvas,video{max-width:100%}
@@ -877,19 +898,47 @@ HTML_PAGE = r"""
     .message.typing.streaming .message-body{min-height:12.6em;max-height:14.4em;overflow-y:auto;overscroll-behavior:contain;padding-right:8px;scrollbar-width:thin}.process-box.live.stream-compact{margin-top:8px;box-shadow:none;background:#f4f2eb}.process-box.live.stream-compact summary{padding:8px 11px}.process-box.live.stream-compact[open] .process-inner{max-height:112px;padding-bottom:8px}.process-box.live.stream-compact .process-step{padding:4px 0}.process-box.live.stream-compact .process-log{padding:5px 0}@media(max-width:640px){.message.typing.streaming .message-body{min-height:10.8em;max-height:12.6em}.process-box.live.stream-compact[open] .process-inner{max-height:88px}}
     .composer-area>.process-box.composer-docked{width:100%;max-width:none;margin:0 0 9px;border-color:#cfc9ff;background:#f6f3ff;box-shadow:0 6px 18px rgba(112,84,239,.08)}.composer-area>.process-box.composer-docked summary{padding:7px 11px;cursor:default}.composer-area>.process-box.composer-docked summary::before{content:'●';font-size:8px}.composer-area>.process-box.composer-docked .process-toggle{display:none}.composer-area>.process-box.composer-docked .process-inner{display:block;max-height:92px;padding:0 10px 7px;overflow:auto}.composer-area>.process-box.composer-docked .process-log{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px;padding:4px 0}.composer-area>.process-box.composer-docked .process-step{padding:3px 0;font-size:10px;line-height:1.4}.composer-area>.process-box.composer-docked .references{padding-top:4px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}@media(max-width:640px){.composer-area>.process-box.composer-docked .process-inner{max-height:82px}.composer-area>.process-box.composer-docked .process-log{grid-template-columns:1fr}.composer-area>.process-box.composer-docked .process-step:nth-child(n+4){display:none}}
     .composer-area{width:100%;min-width:0}.composer{display:flex!important;width:100%;min-width:0;align-items:flex-end}.composer>.composer-attach{flex:0 0 36px}.composer>textarea{flex:1 1 0;width:0!important;min-width:72px!important}.composer>.send-button{flex:0 0 44px}@media(max-width:640px){.composer>textarea{min-width:56px!important}.composer>.send-button{flex-basis:40px}}
+    @media(max-width:640px){.main-menu{gap:2px;justify-content:safe center;overflow-x:auto}.main-menu a{flex:1 0 auto;white-space:nowrap;padding:10px 6px}} @media(max-width:374px){.site-nav{padding-inline:8px}.main-menu a{padding-inline:4px}}@media(min-width:641px) and (max-width:800px){.site-nav{gap:10px;padding-inline:14px}.main-menu a{padding-inline:9px}}
+    __HOME_SCOPE_CSS__
+    .chat-toolbar{container:chatbar / inline-size;height:auto;min-height:66px;padding:7px clamp(12px,1.5vw,24px);gap:8px 12px;flex-wrap:wrap}
+    .chat-toolbar .model-wrap{min-width:0;width:min(31%,220px)}
+    .chat-toolbar .model-select{width:100%;min-width:0}
+    .chat-toolbar minslab-gpt-quota{flex:1 1 330px;max-width:450px;margin-left:auto}
+    @media(max-width:960px){.chat-toolbar .model-wrap{flex:1 1 130px;max-width:235px}}
+    @container chatbar (max-width:510px){
+      .chat-toolbar minslab-gpt-quota{flex-basis:100%;max-width:none}
+      .chat-toolbar .model-wrap{width:210px}
+    }
+    @media(max-width:640px){.chat-toolbar minslab-gpt-quota{flex-basis:100%;max-width:none}}
   </style>
+    <link rel="stylesheet" href="/static/shared-gpt-quota.css">
+    <script defer src="/static/shared-gpt-quota.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 </head>
 <body>
   <main class="shell"><section class="card">
-    <nav class="site-nav"><div class="brand"><i>M</i> MinsLab</div><div class="main-menu"><a href="/" data-page="home">홈</a><a href="/portfolio" data-page="portfolio">포트폴리오</a><a href="/poc" data-page="poc">PoC</a><a href="/presentations" data-page="presentations">설명자료</a></div><div class="health-wrap" id="healthWrap"><div class="health-button" tabindex="0"><span class="health-dot"></span><span id="healthLabel">서버 확인 중</span></div><div class="health-popover"><h3>서비스 세부 상태</h3><div class="health-stats" id="healthStats"></div><div id="healthDetails"></div><small class="health-updated" id="healthUpdated">확인 중...</small></div></div></nav>
+    <nav class="site-nav"><div class="brand"><i>M</i> MinsLab</div><div class="main-menu"><a href="/" data-page="home">홈</a><a href="/portfolio" data-page="portfolio">포트폴리오</a><a href="/poc" data-page="poc">PoC</a><a href="/presentations" data-page="presentations">설명자료</a><a href="/dot">ChatGPT Dot</a></div><div class="health-wrap" id="healthWrap"><div class="health-button" tabindex="0"><span class="health-dot"></span><span id="healthLabel">서버 확인 중</span></div><div class="health-popover"><h3>서비스 세부 상태</h3><div class="health-stats" id="healthStats"></div><div id="healthDetails"></div><small class="health-updated" id="healthUpdated">확인 중...</small></div></div></nav>
     <div class="home-view">
     <section class="chat-home">
       <button class="mobile-panel-toggle chat-drawer-toggle" id="chatDrawerToggle" type="button" aria-controls="chatSidebar" aria-expanded="false"><span>대화 이력</span></button>
       <aside class="chat-sidebar" id="chatSidebar"><button class="new-chat" id="newChat"><span>＋ 새 대화</span><span>⌘ K</span></button><div><div class="chat-history-label">TODAY</div><div class="history-item" id="historyTitle">새로운 대화</div></div><div class="chat-sidebar-note">MinsLab<br>오늘의 기록으로 내일의 가능성을 실험하는 곳</div></aside>
-      <div class="chat-main"><header class="chat-toolbar"><div class="model-wrap"><select class="model-select" id="modelSelect" aria-label="AI 모델 선택"><option>모델 불러오는 중...</option></select></div><div class="ollama-status" id="ollamaStatus"><i></i><span>OLLAMA CONNECTED</span></div></header><div class="messages" id="messages"><div class="empty-chat" id="emptyChat"><div><div class="ai-mark">✦</div><h1>MinsLab</h1><p>오늘의 기록으로 내일의 가능성을 실험하는 곳</p><div class="suggestions"><button class="suggestion">Python 함수와 클래스의 차이를 설명해줘</button><button class="suggestion">오늘 배울 AI 개념 하나를 추천해줘</button><button class="suggestion">REST API 예제 코드를 만들어줘</button><button class="suggestion">내 코드의 오류를 같이 찾아줘</button></div></div></div></div><div class="composer-area"><form class="composer" id="chatForm"><textarea id="chatInput" rows="1" placeholder="메시지를 입력하세요..." aria-label="메시지"></textarea><button class="send-button" id="sendButton" type="submit" aria-label="보내기">↑</button></form><div class="composer-hint">AI는 실수할 수 있습니다. 중요한 정보는 한 번 더 확인하세요.</div></div></div>
-      <aside class="source-panel" id="sourcePanel"><details class="model-settings"><summary>⚙ 모델별 설정</summary><label>시스템 프롬프트<textarea id="systemPrompt" rows="5"></textarea></label><label>최대 출력 토큰<select id="maxTokens"><option value="128">128 · 빠름</option><option value="256" selected>256 · 권장</option><option value="512">512 · 상세</option><option value="1024">1024 · 느림</option></select></label><button id="saveSettings" type="button">이 모델 설정 저장</button></details><div class="attachment-box"><input type="file" id="fileInput" multiple accept=".txt,.md,.csv,.json,.py,.js,.html,.css,.yaml,.yml,.log" hidden><button id="attachButton" type="button">＋ 분석 자료 첨부</button><div id="attachedFiles"></div><small>텍스트·코드 파일, 파일당 최대 5MB · 총 15MB</small></div><div class="source-head"><h2>사용한 자료</h2><span class="source-count" id="sourceCount">0</span></div><div id="sourceList"><div class="source-empty"><i>⌕</i><strong>아직 사용한 자료가 없어요</strong><br>웹 검색 또는 RAG 문서가 사용되면<br>이곳에 출처가 표시됩니다.</div></div><div class="source-note">출처는 응답에 실제로 연결된 웹 URL과 RAG 메타데이터만 표시합니다.</div></aside>
+      <div class="chat-main"><header class="chat-toolbar"><div class="model-wrap"><select class="model-select" id="modelSelect" aria-label="AI 모델 선택"><option value="" disabled selected>모델 불러오는 중...</option></select></div><button id="scopeOpen" type="button" aria-controls="scopeDialog" aria-haspopup="dialog">내부자료</button>
+        <minslab-gpt-quota id="homeQuota"></minslab-gpt-quota>
+      </header><div class="messages" id="messages"><div class="empty-chat" id="emptyChat"><div><div class="ai-mark">✦</div><h1>MinsLab</h1><p>오늘의 기록으로 내일의 가능성을 실험하는 곳</p><div class="suggestions"><button class="suggestion">Python 함수와 클래스의 차이를 설명해줘</button><button class="suggestion">오늘 배울 AI 개념 하나를 추천해줘</button><button class="suggestion">REST API 예제 코드를 만들어줘</button><button class="suggestion">내 코드의 오류를 같이 찾아줘</button></div></div></div></div><div class="composer-area"><form class="composer" id="chatForm"><textarea id="chatInput" rows="1" placeholder="메시지를 입력하세요..." aria-label="메시지"></textarea><button class="send-button" id="sendButton" type="submit" aria-label="보내기">↑</button></form><div class="composer-hint">AI는 실수할 수 있습니다. 중요한 정보는 한 번 더 확인하세요.</div></div></div>
+      <aside class="source-panel" id="sourcePanel"><details class="model-settings"><summary>⚙ 모델별 설정</summary><label>시스템 프롬프트<textarea id="systemPrompt" rows="5"></textarea></label><label>최대 출력 토큰<select id="maxTokens"></select></label><button id="saveSettings" type="button">이 모델 설정 저장</button></details><div class="attachment-box"><input type="file" id="fileInput" multiple accept=".txt,.md,.csv,.json,.py,.js,.html,.css,.yaml,.yml,.log" hidden><button id="attachButton" type="button">＋ 분석 자료 첨부</button><div id="attachedFiles"></div><small>텍스트·코드 파일, 파일당 최대 5MB · 총 15MB</small></div>
+        <div id="referenceArea">
+          <fieldset class="scope-group" id="scopeGroup">
+            <legend><span>내부자료 검색 범위</span><span id="scopeCount" aria-live="polite">선택 안 함</span></legend>
+            <label class="scope-all"><input id="scopeAll" type="checkbox" disabled>전체 선택<small>ChatGPT Dot</small></label>
+            <div id="scopeOptions" class="scope-options"></div>
+            <p id="scopeNote">카테고리를 불러오는 중입니다.</p>
+            <button id="scopeRetry" type="button" hidden>다시 불러오기</button>
+          </fieldset>
+          <div class="source-head"><h2>사용한 자료</h2><span class="source-count" id="sourceCount">0</span></div><p id="scopeResult" hidden></p><div id="sourceList"><div class="source-empty"><i>⌕</i><strong>아직 사용한 자료가 없어요</strong><br>답변에 참고한 보고서와 첨부 자료가<br>이곳에 표시됩니다.</div></div><div class="source-note">보고서 번호는 답변에 제공한 발췌 순서입니다.</div>
+        </div>
+      </aside>
+      <dialog id="scopeDialog" aria-labelledby="scopeDialogTitle"><div class="scope-dialog-head"><strong id="scopeDialogTitle">자료 설정 및 출처</strong><button type="button" id="scopeClose">닫기</button></div></dialog>
     </section>
     <header class="hero"><div><div class="kicker">MinsLab / LEARNING ARCHIVE</div><h1>오늘의 기록으로<br><span class="marker">내일의 가능성을 실험합니다.</span></h1><p>배운 것, 만든 것, 실패하며 고친 것을 차곡차곡 남기는 개인 AI 실험실입니다. 로컬 AI, RAG, Python 실습을 실제로 만져볼 수 있는 기록으로 정리합니다.</p><div class="actions"><a class="button primary" href="/portfolio" data-page="portfolio">실험 기록 보기 ↓</a><a class="button secondary" href="#concept">AI 개념 살펴보기</a></div></div><div class="hero-art"><div class="orbit"></div><div class="brain">M</div></div></header>
     <section class="section" id="concept"><div class="head"><div><span class="kicker">01 / THE BIG IDEA</span><h2>AI를 움직이는<br>네 가지 재료</h2></div><p>AI는 데이터에서 반복되는 관계를 찾아 내부의 숫자들을 조절합니다. 버튼을 눌러 각 요소의 역할을 확인해 보세요.</p></div><div class="tabs"><button class="tab active" data-key="data">데이터</button><button class="tab" data-key="model">모델</button><button class="tab" data-key="learn">학습</button><button class="tab" data-key="infer">추론</button></div><article class="theory"><div class="theory-copy"><span class="kicker" id="tag">INGREDIENT 01</span><h2 id="title">경험을 숫자로 바꾼 데이터</h2><p id="desc">사진, 문장, 소리처럼 세상에서 수집한 사례를 컴퓨터가 읽을 수 있는 숫자로 표현합니다. 데이터의 다양성과 품질은 AI가 바라보는 세계의 경계를 결정합니다.</p></div><div class="flow"><div class="node"><div><b>01</b>현실 세계</div></div>→<div class="node"><div><b>0·1</b>숫자 표현</div></div>→<div class="node"><div><b>∞</b>패턴</div></div></div></article></section>
@@ -923,7 +972,7 @@ HTML_PAGE = r"""
     const catalogs={
       portfolio:{path:'/portfolio',kicker:'MinsLab / LEARNING ARCHIVE',title:'오늘의 기록으로<br>내일의 가능성을 실험합니다.',description:'교육과 실습에서 만든 Python, Local AI, RAG 프로젝트를 실행 방법과 배운 점까지 함께 정리하는 성장형 포트폴리오입니다.',indexLabel:'PROJECT INDEX',drawerLabel:'프로젝트',projects:loadedProjects.length?loadedProjects:fallbackProjects},
       poc:{path:'/poc',kicker:'MinsLab / PROOF OF CONCEPT',title:'개인 PoC로<br>아이디어를 검증합니다.',description:'개인적으로 만든 프로그램과 실험형 도구를 같은 형식으로 정리합니다. 문제의식, 핵심 코드, 실행 방법을 함께 남겨 다음 실험으로 이어갑니다.',indexLabel:'POC INDEX',drawerLabel:'PoC',projects:loadedPocProjects.length?loadedPocProjects:fallbackPocProjects},
-      presentations:{path:'/presentations',kicker:'MinsLab / PRESENTATION ARCHIVE',title:'설명자료를<br>큰 화면으로 발표합니다.',description:'관리자가 등록한 HTML 설명자료를 선택해 화면에서 확인하고 큰 화면으로 발표할 수 있습니다.',indexLabel:'PRESENTATION INDEX',drawerLabel:'설명자료',projects:loadedPresentations.length?loadedPresentations:fallbackPresentations}
+      presentations:{path:'/presentations',kicker:'MinsLab / PRESENTATION ARCHIVE',title:'설명자료를<br>큰 화면으로 발표합니다.',description:'목록에서 HTML 발표자료를 열거나 동영상을 재생하고 다운로드할 수 있습니다.',indexLabel:'PRESENTATION INDEX',drawerLabel:'설명자료',projects:loadedPresentations.length?loadedPresentations:fallbackPresentations}
     };
 
     async function readJsonResponse(response){
@@ -1023,7 +1072,7 @@ HTML_PAGE = r"""
     function renderFieldInspectionLab(p){
       projectDefaultView.classList.add("hidden");
       projectLab.classList.add("active");
-      projectLab.innerHTML=`<section class="field-inspection-lab"><div class="field-inspection-toolbar"><div><strong>재난안전정보시스템 · 현장점검 지원플랫폼</strong><span id="fieldInspectionStatus">기존 서비스 경로에서 Supabase 연결 화면을 불러오는 중입니다.</span></div><a class="field-inspection-open" href="/poc/field-inspection-platform/" target="_blank" rel="noopener">새 창에서 크게 보기 ↗</a></div><div class="field-inspection-policy">공개 PoC 운영 중 · 현재 관리자 메뉴와 데이터 등록·수정·삭제 기능이 공개되어 있습니다. 운영 전 사용자 로그인과 역할별 권한을 적용할 예정입니다.</div><div class="field-inspection-frame-wrap"><iframe class="field-inspection-frame" id="fieldInspectionFrame" src="/poc/field-inspection-platform/" title="현장점검 지원플랫폼" loading="eager"></iframe></div></section>`;
+      projectLab.innerHTML=`<section class="field-inspection-lab"><div class="field-inspection-toolbar"><div><strong>재난안전정보시스템 · 현장점검 지원플랫폼</strong><span id="fieldInspectionStatus">기존 서비스 경로에서 Supabase 연결 화면을 불러오는 중입니다.</span></div><a class="field-inspection-open" href="/poc/field-inspection-platform/" target="_blank" rel="noopener">새 창에서 크게 보기 ↗</a></div><div class="field-inspection-policy">점검 업무와 물건 관리는 홈페이지 관리자 로그인 후 사용할 수 있습니다. 공개 체험에는 실제 개인정보나 민감한 자료를 입력하지 마세요.</div><div class="field-inspection-frame-wrap"><iframe class="field-inspection-frame" id="fieldInspectionFrame" src="/poc/field-inspection-platform/" title="현장점검 지원플랫폼" loading="eager"></iframe></div></section>`;
       const frame=document.getElementById("fieldInspectionFrame"),status=document.getElementById("fieldInspectionStatus");
       frame.addEventListener("load",()=>{status.textContent="현장점검 플랫폼 연결 완료 · Supabase 기존 데이터를 사용합니다."},{once:true});
     }
@@ -1038,12 +1087,13 @@ HTML_PAGE = r"""
     function setArchiveChrome(page){
       const c=catalog(page);
       archiveKickerEl.textContent=c.kicker;archiveTitleEl.innerHTML=c.title;archiveDescriptionEl.textContent=c.description;projectIndexTitleEl.textContent=c.indexLabel;projectDrawerLabelEl.textContent=c.drawerLabel;
-      projectList.innerHTML=c.projects.map(p=>`<button class="project-button" data-id="${escapeProjectHtml(p.id)}"><strong>${escapeProjectHtml(p.no)}. ${escapeProjectHtml(p.title)}</strong><small>${escapeProjectHtml(p.date)}</small></button>`).join('');
+      projectList.innerHTML=c.projects.map(p=>`<button class="project-button" data-id="${escapeProjectHtml(p.id)}"><strong>${escapeProjectHtml(p.no)}. ${escapeProjectHtml(p.title)}</strong><small>${escapeProjectHtml(p.date)}${p.kind==='video'?' · 동영상':''}</small></button>`).join('');
     }
     function renderProject(id,page=currentArchivePage){
+      projectLab.querySelector('video')?.pause();
       const list=catalog(page).projects;
       if(!list.length){
-        const isPresentation=page==='presentations';currentProjectIds[page]='';projectMeta.innerHTML='';projectTitle.textContent=isPresentation?'아직 등록된 설명자료가 없습니다.':'아직 등록된 프로젝트가 없습니다.';projectSummary.textContent=isPresentation?'관리자 메뉴에서 제목과 발표용 HTML을 등록하면 이곳에 자동으로 표시됩니다.':'이 컬렉션 폴더에 project.json을 추가하면 같은 형식으로 표시됩니다.';
+        const isPresentation=page==='presentations';currentProjectIds[page]='';projectMeta.innerHTML='';projectTitle.textContent=isPresentation?'아직 등록된 설명자료가 없습니다.':'아직 등록된 프로젝트가 없습니다.';projectSummary.textContent=isPresentation?'관리자 메뉴에서 제목과 HTML 또는 동영상을 등록하면 이곳에 자동으로 표시됩니다.':'이 컬렉션 폴더에 project.json을 추가하면 같은 형식으로 표시됩니다.';
         projectLab.classList.remove('active');projectLab.innerHTML='';projectDefaultView.classList.remove('hidden');projectDescription.textContent=`${catalog(page).path.replace('/','')} 컬렉션의 첫 프로젝트를 기다리고 있습니다.`;projectFeatures.innerHTML='';codeFile.textContent='project.json';projectCode.textContent='# project.json과 entry_file을 추가하면 이곳에 코드가 표시됩니다.';projectUsage.innerHTML='';projectNote.textContent='';
         return null;
       }
@@ -1068,11 +1118,45 @@ HTML_PAGE = r"""
         projectFeatures.innerHTML=(p.features||[]).map(x=>`<div class="feature"><b>${escapeProjectHtml(x[0])}</b><span>${escapeProjectHtml(x[1])}</span></div>`).join(''); codeFile.textContent=p.file; projectCode.textContent=p.code;
         projectUsage.innerHTML=(p.usage||[]).map(x=>`<li>${escapeProjectHtml(x)}</li>`).join(''); projectNote.textContent=p.note;
       }
+      if(p.id==='home' && p.lifecycle==='read-only' && document.body.classList.contains('archive-mode')){
+        projectLab.insertAdjacentHTML('beforeend',`<dialog class="pause-notice" aria-labelledby="pauseTitle">
+          <strong>더주택</strong><h2 id="pauseTitle">데이터 수집 일시 중단 안내</h2>
+          <p>${escapeProjectHtml(p.summary)}</p>
+          <form method="dialog"><button autofocus>현황 보기</button></form>
+        </dialog>`);
+        const notice=projectLab.querySelector('.pause-notice');
+        notice.onclose=()=>{if(notice.isConnected && document.body.classList.contains('archive-mode'))projectLab.scrollIntoView({block:'start'})};
+        notice.showModal();
+      }
       return p;
     }
     function renderPresentation(p){
       projectDefaultView.classList.add('hidden');projectLab.classList.add('active');
       const presentationUrl=String(p.url||'');
+      if(p.kind==='video'){
+        projectLab.innerHTML=`<section class="field-inspection-lab">
+          <video class="presentation-video" controls playsinline preload="metadata"></video>
+          <div class="video-actions">
+            <span role="status"></span>
+            <button type="button">전체화면 보기</button>
+            <a download>다운로드 · ${formatBytes(p.size_bytes)}</a>
+          </div>
+        </section>`;
+        const video=projectLab.querySelector('video'),message=projectLab.querySelector('[role=status]');
+        video.setAttribute('aria-label',p.title);
+        video.onerror=()=>{message.textContent='재생할 수 없습니다. 원본 파일을 다운로드해 주세요.'};
+        video.src=presentationUrl;
+        projectLab.querySelector('a').href=presentationUrl+'?download=1';
+        projectLab.querySelector('button').onclick=async()=>{
+          try{
+            if(video.requestFullscreen)await video.requestFullscreen();
+            else if(video.webkitEnterFullscreen)video.webkitEnterFullscreen();
+            else if(video.webkitRequestFullscreen)video.webkitRequestFullscreen();
+            else throw new Error();
+          }catch{message.textContent='이 브라우저에서는 전체화면을 열 수 없습니다.'}
+        };
+        return;
+      }
       projectLab.innerHTML=`<section class="field-inspection-lab"><div class="field-inspection-toolbar"><div><strong>${escapeProjectHtml(p.title)}</strong><span>HTML 설명자료 · 키보드와 자료 내부 버튼으로 발표를 진행하세요.</span></div><a class="field-inspection-open" href="${escapeProjectHtml(presentationUrl)}" target="_blank" rel="noopener">큰 화면 보기 ↗</a></div><div class="field-inspection-policy">업로드한 HTML은 홈페이지 로그인 정보와 분리된 보안 영역에서 실행됩니다.</div><div class="field-inspection-frame-wrap"><iframe class="field-inspection-frame" src="${escapeProjectHtml(presentationUrl)}" title="${escapeProjectHtml(p.title)}" loading="eager" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"></iframe></div></section>`;
     }
     const trustedPresentationPaths=new Set(['/poc/master-press/']);
@@ -1121,33 +1205,123 @@ HTML_PAGE = r"""
     const answerScrollObserver=new MutationObserver(()=>{if(!chatAutoFollow)return;messagesEl.querySelectorAll('.message.typing.streaming .message-body').forEach(body=>{body.scrollTop=body.scrollHeight})});
     answerScrollObserver.observe(messagesEl,{subtree:true,childList:true,characterData:true});
     function trackCurrentPage(){const target=`${location.pathname}${location.search}`;if(target===lastTrackedLocation||target.startsWith('/admin'))return;lastTrackedLocation=target;fetch('/api/analytics/visit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({visitor_id:deviceId,path:target,page_title:document.title,referrer:document.referrer}),keepalive:true}).catch(error=>console.warn('Visit tracking failed',error))}
+    __HOME_SCOPE_JS__
     function historyQuery(){const params=new URLSearchParams({client_id:deviceId});if(accountId)params.set('account_id',accountId);return params.toString()}
+    const historyNotice=document.createElement('div');
+    historyNotice.className='history-db-status';
+    historyNotice.setAttribute('role','status');
+    historyNotice.hidden=true;
+    historyList.before(historyNotice);
+    let historyLoadId=0,historyQueue=Promise.resolve();
+    const unsavedHistory=new Map();
+    function historyProblem(text,retry){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='chat-retry';
+      button.textContent='다시 시도';
+      button.onclick=()=>{button.disabled=true;retry()};
+      historyNotice.replaceChildren(text+' ',button);
+      historyNotice.hidden=false;
+    }
+    async function historyRequest(url,options={}){
+      const response=await fetch(url,{...options,cache:'no-store'});
+      if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw new Error();
+      return response.json();
+    }
     async function loadHistory(){
+      const request=++historyLoadId;
       try{
-        const r=await fetch(`/api/history?${historyQuery()}`),data=await r.json();if(!r.ok)throw new Error(data.error||'대화 이력을 불러오지 못했습니다.');
-        const storageLabel=data.storage==='local'?'단말기 저장':'Supabase 저장';
-        const warning=data.warning?'<div class="history-db-status">Supabase 테이블이 없어 서버 로컬 저장소를 사용 중입니다.</div>':'';
-        historyList.innerHTML=(data.items?.length?data.items.map(item=>`<button class="history-item ${item.id===currentChatId?'active':''}" data-history="${item.id}">${item.title}<small>${storageLabel}</small></button>`).join(''):`<div class="history-db-status">아직 저장된 대화가 없습니다. 저장 단위: ${historyScope==='account'?'계정':'단말기'}</div>`)+warning;
+        const data=await historyRequest(`/api/history?${historyQuery()}`);
+        if(request!==historyLoadId)return;
+        if(!Array.isArray(data.items))throw new Error();
+        if(!unsavedHistory.size)historyNotice.hidden=true;
+        const warning=data.warning?'<div class="history-db-status">외부 저장소에 연결되면 이전 대화도 함께 표시됩니다.</div>':'';
+        historyList.innerHTML=(data.items.length?data.items.map(item=>`<button class="history-item ${item.id===currentChatId?'active':''}" data-history="${escapeChatHtml(item.id)}">${escapeChatHtml(item.title)}<small>${(item.storage||data.storage)==='local'?'서버 저장':'Supabase 저장'}</small></button>`).join(''):'<div class="history-db-status">표시할 대화가 없습니다.</div>')+warning;
         historyList.querySelectorAll('button').forEach(b=>b.onclick=()=>{
           const item=data.items.find(entry=>entry.id===b.dataset.history);if(!item)return;
-          currentChatId=item.id;conversation=item.messages;messagesEl.innerHTML='';conversation.forEach(m=>addMessage(m.role,m.content));document.getElementById('historyTitle').textContent=item.title;
-          if([...modelSelectEl.options].some(o=>o.value===item.model)){modelSelectEl.value=item.model;loadModelSettings()}
+          if(generating)return;
+          if(canSelectModel(item.model)&&modelSelectEl.value!==item.model){
+            modelSelectEl.value=item.model;
+            loadModelSettings();
+          }
+          currentChatId=item.id;
+          archiveScope.reset();
+          conversation=item.messages.map(m=>m.role==='assistant'?{...m,model:m.model||item.model}:m);
+          messagesEl.replaceChildren();
+          conversation.forEach(m=>addMessage(m.role,m.content,'',m.model));
+          document.getElementById('historyTitle').textContent=item.title;
           historyList.querySelectorAll('.history-item').forEach(button=>button.classList.toggle('active',button.dataset.history===currentChatId));
         });
-      }catch(e){historyList.innerHTML=`<div class="history-db-status">대화 이력 연결 실패: ${e.message}</div>`}
+      }catch{
+        if(request===historyLoadId&&!unsavedHistory.size)historyProblem('대화 목록을 불러오지 못했습니다.',loadHistory);
+      }
     }
-    async function persistHistory(){if(!conversation.length)return;const title=conversation.find(m=>m.role==='user')?.content.slice(0,40)||'새로운 대화';try{const r=await fetch('/api/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:currentChatId,client_id:deviceId,account_id:accountId||null,scope_type:historyScope,title,model:modelSelectEl.value,messages:conversation})});const data=await r.json();if(!r.ok||!data.saved)throw new Error(data.error||'대화 이력을 저장하지 못했습니다.');loadHistory()}catch(e){console.warn('History save failed',e);historyList.insertAdjacentHTML('afterbegin',`<div class="history-db-status">저장 실패: ${e.message}</div>`)}}
-    async function loadModels(){try{const r=await fetch('/api/models'),data=await r.json();if(!r.ok)throw new Error(data.error);modelSelectEl.innerHTML=data.models.map(m=>`<option value="${m.name}" data-provider="${m.provider||'ollama'}">${m.label||m.name}${m.details?.parameter_size?' · '+m.details.parameter_size:''}</option>`).join('');if(!data.models.length)throw new Error('사용 가능한 모델이 없습니다.');if(data.default&&[...modelSelectEl.options].some(option=>option.value===data.default))modelSelectEl.value=data.default;const hasUpstage=data.models.some(model=>model.provider==='upstage'),hasOllama=data.models.some(model=>model.provider==='ollama'),status=hasUpstage&&hasOllama?'UPSTAGE + OLLAMA':hasUpstage?'UPSTAGE CONNECTED':'OLLAMA CONNECTED';document.getElementById('ollamaStatus').innerHTML=`<i></i><span>${status}</span>`}catch(e){modelSelectEl.innerHTML='<option>모델 연결 실패</option>';document.getElementById('ollamaStatus').innerHTML='<i style="background:#ff704d"></i><span>MODEL OFFLINE</span>';}}
+    function flushHistory(){
+      historyQueue=historyQueue.then(async()=>{
+        let saved=false;
+        for(const [id,body] of unsavedHistory){
+          try{
+            const data=await historyRequest('/api/history',{method:'POST',headers:{'Content-Type':'application/json'},body});
+            if(!data.saved)throw new Error();
+            if(unsavedHistory.get(id)===body)unsavedHistory.delete(id);
+            saved=true;
+          }catch{ /* Keep the latest snapshot for retry in this tab. */ }
+        }
+        if(unsavedHistory.size)historyProblem('저장하지 못한 대화가 있습니다.',flushHistory);
+        if(saved)loadHistory();
+      });
+    }
+    function persistHistory(model){
+      if(!conversation.length)return;
+      const title=conversation.find(m=>m.role==='user')?.content.slice(0,40)||'새로운 대화';
+      unsavedHistory.set(currentChatId,JSON.stringify({id:currentChatId,client_id:deviceId,account_id:accountId||null,scope_type:historyScope,title,model,messages:conversation}));
+      flushHistory();
+    }
+    function modelLabel(name){
+      const option=[...modelSelectEl.options].find(option=>option.value===name);
+      return option?.textContent.split('(')[0]||name||'AI';
+    }
+    function canSelectModel(name){
+      return [...modelSelectEl.options].some(option=>option.value===name&&!option.disabled);
+    }
+    let modelRefreshTimer,modelRequest=0;
+    async function loadModels(){
+      const request=++modelRequest;
+      try{
+        const response=await fetch('/api/home-chat/models',{cache:'no-store'});
+        const data=await response.json();
+        if(request!==modelRequest)return;
+        if(!response.ok||!data.models?.length)throw new Error('모델 목록을 가져오지 못했습니다.');
+        const selected=modelSelectEl.value,selectedRole=modelSelectEl.selectedOptions[0]?.dataset.role;
+        modelSelectEl.replaceChildren(...data.models.map(model=>{
+          const option=new Option(model.label,model.name);
+          option.disabled=model.disabled;
+          option.dataset.role=model.role||'';
+          return option;
+        }));
+        const updated=selectedRole&&data.models.find(m=>m.role===selectedRole&&!m.disabled);
+        modelSelectEl.value=updated?.name||(canSelectModel(selected)?selected:data.default);
+        if(modelSelectEl.value!==selected)loadModelSettings();
+        clearTimeout(modelRefreshTimer);
+        if(data.expires_at)modelRefreshTimer=setTimeout(loadModels,Math.max(1000,data.expires_at*1000-Date.now()+500));
+      }catch(e){
+        if(request!==modelRequest)return;
+        modelSelectEl.replaceChildren(new Option('모델 연결 실패',''));
+        modelSelectEl.options[0].disabled=true;
+      }
+    }
+    window.addEventListener('focus',loadModels);
+    window.addEventListener('pageshow',event=>{if(event.persisted)loadModels()});
     function healthUptime(seconds){seconds=Math.max(0,Number(seconds||0));const days=Math.floor(seconds/86400),hours=Math.floor(seconds%86400/3600),minutes=Math.floor(seconds%3600/60);return days?`${days}d ${hours}h`:hours?`${hours}h ${minutes}m`:minutes?`${minutes}m`:`${Math.floor(seconds)}s`}
     function healthPercent(value){return value==null||!Number.isFinite(Number(value))?'-':`${Number(value).toFixed(1)}%`}
     function healthSparkline(values){const nums=(Array.isArray(values)?values:[]).slice(-7).map(value=>Math.max(0,Number(value)||0));if(nums.length<2)return'';const max=Math.max(...nums),min=Math.min(...nums),range=Math.max(1,max-min),step=100/(nums.length-1),points=nums.map((value,index)=>`${(index*step).toFixed(1)},${(29-((value-min)/range)*23).toFixed(1)}`).join(' ');return`<svg class="health-spark" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}"/></svg>`}
     async function loadHealth(){const wrap=document.getElementById('healthWrap');try{const r=await fetch('/api/health',{cache:'no-store'}),data=await r.json(),stats=data.stats||{},webTime=healthUptime(stats.web_uptime_seconds??stats.uptime_seconds),serverTime=stats.host_uptime_seconds==null?'-':healthUptime(stats.host_uptime_seconds),totalSpark=healthSparkline(stats.trend?.cumulative_views),todaySpark=healthSparkline(stats.trend?.page_views),visitorSpark=healthSparkline(stats.trend?.visitors);wrap.classList.toggle('healthy',data.ok);wrap.classList.toggle('unhealthy',!data.ok);healthLabel.textContent=data.ok?'서버 정상':'서버 이상';document.getElementById('healthStats').innerHTML=`<div class="health-stat">${totalSpark}<span>Total</span><b>${Number(stats.total_views||0).toLocaleString('ko-KR')}</b></div><div class="health-stat">${todaySpark}<span>Today</span><b>${Number(stats.today_views||0).toLocaleString('ko-KR')}</b></div><div class="health-stat">${visitorSpark}<span>Visitors</span><b>${Number(stats.today_visitors||0).toLocaleString('ko-KR')}</b></div><div class="health-stat"><span>LLM+Embed</span><b>${Number(stats.local_llm_calls||0).toLocaleString('ko-KR')}</b></div><div class="health-runtime"><span>가동 시간</span><b>WEB ${webTime} · SERVER ${serverTime}</b></div><div class="health-resources" aria-label="서버 자원 사용률"><span>CPU <b>${healthPercent(stats.resources?.cpu_percent)}</b></span><em aria-hidden="true">·</em><span>MEM <b>${healthPercent(stats.resources?.memory_percent)}</b></span><em aria-hidden="true">·</em><span>DISK <b>${healthPercent(stats.resources?.disk_used_percent)}</b></span></div>`;healthDetails.innerHTML=Object.values(data.services).map(s=>`<div class="detail-row ${s.ok?'ok':'fail'}"><span><i></i>${s.label}</span><b>${s.detail}</b></div>`).join('');healthUpdated.textContent=`마지막 확인 ${new Date(data.checked_at*1000).toLocaleTimeString()}`}catch(e){wrap.className='health-wrap unhealthy';healthLabel.textContent='상태 확인 실패';document.getElementById('healthStats').innerHTML='';healthDetails.innerHTML='<div class="detail-row fail"><span><i></i>헬스 API</span><b>연결 실패</b></div>'}}
-    function processPanel(item,start){const box=document.createElement('details');box.className='process-box live';box.open=true;const requestCount=conversation.length;const attachmentCount=attachedData.length;box.innerHTML='<summary><span class="process-summary">생성 중 · 준비 단계</span><span class="process-toggle">자세히 보는 중</span><span class="process-meta">0.0s</span></summary><div class="process-inner"><div class="process-log"></div><div class="references">참고 자료 확인 중...</div></div>';const log=box.querySelector('.process-log');const summaryEl=box.querySelector('.process-summary');const toggleEl=box.querySelector('.process-toggle');const metaEl=box.querySelector('.process-meta');const refs=box.querySelector('.references');const timers=[];let finished=false,firstChunkSeen=false,expansionNoted=false;box.addEventListener('toggle',()=>{if(finished)return;toggleEl.textContent=box.open?'자세히 보는 중':'간단히 보는 중'});function addStep(text,state='done'){const row=document.createElement('div');row.className=`process-step ${state}`.trim();row.innerHTML=`<i></i><span>${text}</span>`;log.append(row);log.parentElement.scrollTop=log.parentElement.scrollHeight;messagesEl.scrollTop=messagesEl.scrollHeight;return row}const intro='요청 수신 · '+requestCount+'개 메시지 맥락 정리 완료'+(attachmentCount?` · 첨부 ${attachmentCount}개 포함`:'');addStep(intro,'done');const stages=[['프롬프트와 모델 설정을 적용하고 있어요.','done','생성 중 · 입력 구성'],['로컬 모델에 요청을 전달했어요.','done','생성 중 · 모델 호출'],['응답 초안을 계산하고 있어요.','active','생성 중 · 초안 생성'],['문장 흐름과 길이를 정리하고 있어요.','active','생성 중 · 답변 다듬기']];stages.forEach(([text,state,summary],index)=>{timers.push(setTimeout(()=>{if(finished)return;addStep(text,state);summaryEl.textContent=summary},450+(index*900)))});const tick=setInterval(()=>{if(finished)return;metaEl.textContent=`${((performance.now()-start)/1000).toFixed(1)}s`},120);item.children[1].append(box);return{stream(answer){if(finished)return;if(!firstChunkSeen&&answer.trim()){firstChunkSeen=true;summaryEl.textContent='생성 중 · 실시간 출력';addStep('첫 응답 조각이 도착해 화면에 바로 표시하고 있어요.','active')}if(!expansionNoted&&answer.length>180){expansionNoted=true;addStep('답변 분량이 늘어나고 있어요. 문단 단위로 이어 붙이는 중입니다.','muted')}},finish(answer,metrics,ok=true){finished=true;timers.forEach(clearTimeout);clearInterval(tick);const seconds=metrics?.total_duration?metrics.total_duration/1e9:(performance.now()-start)/1000;const evalCount=metrics?.eval_count;const urls=[...new Set(answer.match(/https?:\/\/[^\s)\]]+/g)||[])];const statusText=ok?`${modelSelectEl.value} 응답 생성 완료`:'응답 생성 중 오류 발생';addStep(statusText+(evalCount?` · ${evalCount} tokens`:''),ok?'done':'error');refs.textContent=urls.length?'참고 자료 · ':'참고 자료 · 외부 자료를 사용하지 않은 로컬 모델 응답';urls.forEach((url,i)=>{const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noreferrer';a.textContent=`[${i+1}] ${url}`;refs.append(document.createElement('br'),a)});summaryEl.textContent=ok?`생성 완료 · ${seconds.toFixed(1)}초`:`오류로 종료 · ${seconds.toFixed(1)}초`;toggleEl.textContent='요약만 표시';metaEl.textContent=ok?(evalCount?`${evalCount} tok · ${urls.length} refs`:`${urls.length} refs`):'retry needed';box.classList.remove('live');box.classList.add('compact');box.open=false}}}
-    function addMessage(role,text,extra=''){document.getElementById('emptyChat')?.remove();const item=document.createElement('article');item.className=`message ${role} ${extra}`;const avatar=document.createElement('div');avatar.className='avatar';avatar.textContent=role==='user'?'YOU':'✦';const wrap=document.createElement('div');const label=document.createElement('div');label.className='message-role';label.textContent=role==='user'?'나':modelSelectEl.value;const body=document.createElement('div');body.className='message-body';body.textContent=text;wrap.append(label,body);item.append(avatar,wrap);messagesEl.append(item);messagesEl.scrollTop=messagesEl.scrollHeight;return item;}
+    function processPanel(item,start){const box=document.createElement('details');box.className='process-box live';box.open=true;const modelLabel=modelSelectEl.selectedOptions[0].textContent,requestCount=conversation.length;const attachmentCount=attachedData.length;box.innerHTML='<summary><span class="process-summary">생성 중 · 준비 단계</span><span class="process-toggle">자세히 보는 중</span><span class="process-meta">0.0s</span></summary><div class="process-inner"><div class="process-log"></div><div class="references">참고 자료 확인 중...</div></div>';const log=box.querySelector('.process-log');const summaryEl=box.querySelector('.process-summary');const toggleEl=box.querySelector('.process-toggle');const metaEl=box.querySelector('.process-meta');const refs=box.querySelector('.references');const timers=[];let finished=false,firstChunkSeen=false,expansionNoted=false;box.addEventListener('toggle',()=>{if(finished)return;toggleEl.textContent=box.open?'자세히 보는 중':'간단히 보는 중'});function addStep(text,state='done'){const row=document.createElement('div');row.className=`process-step ${state}`.trim();row.innerHTML=`<i></i><span>${text}</span>`;log.append(row);log.parentElement.scrollTop=log.parentElement.scrollHeight;messagesEl.scrollTop=messagesEl.scrollHeight;return row}const intro='요청 수신 · '+requestCount+'개 메시지 맥락 정리 완료'+(attachmentCount?` · 첨부 ${attachmentCount}개 포함`:'');addStep(intro,'done');const stages=[['프롬프트와 모델 설정을 적용하고 있어요.','done','생성 중 · 입력 구성'],['선택한 모델에 요청을 전달했어요.','done','생성 중 · 모델 호출'],['응답 초안을 계산하고 있어요.','active','생성 중 · 초안 생성'],['문장 흐름과 길이를 정리하고 있어요.','active','생성 중 · 답변 다듬기']];stages.forEach(([text,state,summary],index)=>{timers.push(setTimeout(()=>{if(finished)return;addStep(text,state);summaryEl.textContent=summary},450+(index*900)))});const tick=setInterval(()=>{if(finished)return;metaEl.textContent=`${((performance.now()-start)/1000).toFixed(1)}s`},120);item.children[1].append(box);return{stream(answer){if(finished)return;if(!firstChunkSeen&&answer.trim()){firstChunkSeen=true;summaryEl.textContent='생성 중 · 실시간 출력';addStep('첫 응답 조각이 도착해 화면에 바로 표시하고 있어요.','active')}if(!expansionNoted&&answer.length>180){expansionNoted=true;addStep('답변 분량이 늘어나고 있어요. 문단 단위로 이어 붙이는 중입니다.','muted')}},finish(answer,metrics,ok=true,sources=[]){finished=true;timers.forEach(clearTimeout);clearInterval(tick);const seconds=metrics?.total_duration?metrics.total_duration/1e9:(performance.now()-start)/1000;const evalCount=metrics?.eval_count;const urls=sources.length?sources.map(s=>s.url).filter(Boolean):[...new Set(answer.match(/https?:\/\/[^\s)\]]+/g)||[])];const statusText=ok?`${modelLabel} 응답 생성 완료`:'응답 생성 중 오류 발생';addStep(statusText+(evalCount?` · ${evalCount} tokens`:''),ok?'done':'error');refs.textContent=urls.length?'참고 자료 · ':'참고 링크 없음';urls.forEach((url,i)=>{const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noreferrer';a.textContent=`[${i+1}] ${sources.find(s=>s.url===url)?.title||url}`;refs.append(document.createElement('br'),a)});summaryEl.textContent=ok?`생성 완료 · ${seconds.toFixed(1)}초`:`오류로 종료 · ${seconds.toFixed(1)}초`;toggleEl.textContent='요약만 표시';metaEl.textContent=ok?(evalCount?`${evalCount} tok · ${urls.length} refs`:`${urls.length} refs`):'retry needed';box.classList.remove('live');box.classList.add('compact');box.open=false}}}
+    function addMessage(role,text,extra='',model=modelSelectEl.value){document.getElementById('emptyChat')?.remove();const item=document.createElement('article');item.className=`message ${role} ${extra}`;const avatar=document.createElement('div');avatar.className='avatar';avatar.textContent=role==='user'?'YOU':'✦';const wrap=document.createElement('div');const label=document.createElement('div');label.className='message-role';label.textContent=role==='user'?'나':modelLabel(model);const body=document.createElement('div');body.className='message-body';body.textContent=text;wrap.append(label,body);item.append(avatar,wrap);messagesEl.append(item);messagesEl.scrollTop=messagesEl.scrollHeight;return item;}
     function renderChatMarkdown(text){const lines=escapeChatHtml(text).split('\n');let html=[],inCode=false,list='';const closeList=()=>{if(list){html.push(`</${list}>`);list=''}};for(const raw of lines){if(raw.startsWith('```')){closeList();html.push(inCode?'</code></pre>':'<pre><code>');inCode=!inCode;continue}if(inCode){html.push(raw+'\n');continue}let line=raw.replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');const h=line.match(/^(#{1,3})\s+(.+)/),bullet=line.match(/^[-*]\s+(.+)/),numbered=line.match(/^\d+\.\s+(.+)/);if(h){closeList();html.push(`<h${h[1].length}>${h[2]}</h${h[1].length}>`)}else if(bullet||numbered){const wanted=bullet?'ul':'ol';if(list!==wanted){closeList();list=wanted;html.push(`<${list}>`)}html.push(`<li>${(bullet||numbered)[1]}</li>`)}else{closeList();if(line.startsWith('&gt; '))html.push(`<blockquote>${line.slice(5)}</blockquote>`);else html.push(line.trim()?`<p>${line}</p>`:'<br>')}}closeList();if(inCode)html.push('</code></pre>');return html.join('')}
     function escapeChatHtml(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}
     function finishChatMarkdown(item,answer){const body=item.querySelector('.message-body');body.classList.add('message-markdown');body.innerHTML=renderChatMarkdown(answer)}
-    function renderSources(answer,sources=[]){const urls=[...new Set(answer.match(/https?:\/\/[^\s)\]]+/g)||[])];const merged=[...sources,...urls.map(url=>({type:'WEB',title:new URL(url).hostname,url,excerpt:'응답에 포함된 웹 링크'}))];sourceCount.textContent=merged.length;if(!merged.length){sourceList.innerHTML='<div class="source-empty"><i>⌕</i><strong>외부 자료 없음</strong><br>이 답변은 로컬 모델의 학습 지식으로<br>생성되었습니다.</div>';return}sourceList.textContent='';merged.forEach((s,i)=>{const card=document.createElement(s.url?'a':'div');card.className='source-card';if(s.url){card.href=s.url;card.target='_blank';card.rel='noreferrer'};const type=document.createElement('span');type.className='source-type';type.textContent=s.type||'RAG';const title=document.createElement('strong');title.textContent=`${i+1}. ${s.title||s.document||'참고 문서'}`;const detail=document.createElement('small');detail.textContent=s.excerpt||s.url||s.source||'';card.append(type,title,detail);sourceList.append(card)})}
+    function renderSources(answer,sources=[]){const urls=sources.some(s=>s.type==='RAG')?[]:[...new Set(answer.match(/https?:\/\/[^\s)\]]+/g)||[])];const merged=[...sources,...urls.map(url=>({type:'WEB',title:url.split("/")[2],url,excerpt:'응답에 포함된 웹 링크'}))];sourceCount.textContent=merged.length;if(!merged.length){sourceList.innerHTML='<div class="source-empty"><i>⌕</i><strong>사용한 자료 없음</strong><br>답변에 연결된 출처가 없습니다.</div>';return}sourceList.textContent='';merged.forEach((s,i)=>{const card=document.createElement(s.url?'a':'div');card.className='source-card';if(s.url){card.href=s.url;card.target='_blank';card.rel='noreferrer'};const type=document.createElement('span');type.className='source-type';type.textContent=s.type==='RAG'?s.category+' · '+s.day:s.type||'RAG';const title=document.createElement('strong');title.textContent=`[${i+1}] ${s.title||s.document||'참고 문서'}`;const detail=document.createElement('small');detail.textContent=s.excerpt||s.url||s.source||'';card.append(type,title,detail);sourceList.append(card)})}
     const defaultPrompt='항상 자연스러운 한국어로만 답변하세요. 다른 언어 문자를 섞지 마세요. 핵심부터 간결하고 정확하게 설명하고, 모르는 내용은 추측하지 말고 모른다고 말하세요.';const ATTACHMENT_MAX_FILE_BYTES=5*1024*1024,ATTACHMENT_MAX_FILES=3,ATTACHMENT_MAX_TOTAL_BYTES=ATTACHMENT_MAX_FILE_BYTES*ATTACHMENT_MAX_FILES,CHAT_REQUEST_MAX_BYTES=18*1024*1024;let attachedData=[];
     function attachmentBytes(){return attachedData.reduce((sum,file)=>sum+(file.size||0),0)}
     function formatBytes(bytes){const mb=bytes/(1024*1024);return mb>=1?`${mb.toFixed(mb>=10?0:1).replace(/\.0$/,'')}MB`:`${Math.ceil(bytes/1024)}KB`}
@@ -1157,50 +1331,15 @@ HTML_PAGE = r"""
     processDockObserver.observe(composerArea,{subtree:true,attributes:true,attributeFilter:['class']});
     processDockObserver.takeRecords();
     function settingsKey(){return`minzday.settings.${modelSelectEl.value}`}
-    function isApiChatModel(){const provider=modelSelectEl.selectedOptions[0]?.dataset.provider;return Boolean(provider&&provider!=='ollama')}
-    function configureMaxTokens(preferred){const api=isApiChatModel(),values=api?[4096,8192,16384,32768,65536]:[128,256,512,1024],recommended=api?16384:256;maxTokens.innerHTML=values.map(value=>`<option value="${value}"${value===recommended?' selected':''}>${value.toLocaleString('ko-KR')}${value===recommended?' · 권장':''}</option>`).join('');const wanted=Number(preferred||recommended);maxTokens.value=String(values.includes(wanted)?wanted:recommended)}
+    function configureMaxTokens(preferred){const values=[4096,8192,16384,32768,65536],recommended=16384;maxTokens.innerHTML=values.map(value=>`<option value="${value}"${value===recommended?' selected':''}>${value.toLocaleString('ko-KR')}${value===recommended?' · 권장':''}</option>`).join('');const wanted=Number(preferred||recommended);maxTokens.value=String(values.includes(wanted)?wanted:recommended)}
     function loadModelSettings(){const saved=JSON.parse(localStorage.getItem(settingsKey())||'{}');systemPrompt.value=saved.prompt||defaultPrompt;configureMaxTokens(saved.maxTokens)}
     saveSettings.onclick=()=>{localStorage.setItem(settingsKey(),JSON.stringify({prompt:systemPrompt.value.trim(),maxTokens:Number(maxTokens.value)}));saveSettings.textContent='저장 완료 ✓';setTimeout(()=>saveSettings.textContent='이 모델 설정 저장',1200)};
     attachButtonEl.onclick=()=>fileInputEl.click();fileInputEl.onchange=async()=>{for(const file of fileInputEl.files){if(file.size>ATTACHMENT_MAX_FILE_BYTES){alert(`${file.name}: ${formatBytes(ATTACHMENT_MAX_FILE_BYTES)}를 초과합니다.`);continue}if(attachedData.length>=ATTACHMENT_MAX_FILES){alert(`파일은 최대 ${ATTACHMENT_MAX_FILES}개까지 첨부할 수 있습니다.`);break}if(attachmentBytes()+file.size>ATTACHMENT_MAX_TOTAL_BYTES){alert(`첨부 파일 총 용량은 ${formatBytes(ATTACHMENT_MAX_TOTAL_BYTES)} 이하로 제한됩니다.`);break}attachedData.push({name:file.name,size:file.size,content:await file.text()})}renderAttachments();fileInputEl.value=''};
     function renderAttachments(){fileShelf.classList.toggle('active',attachedData.length>0);attachedFilesEl.textContent='';attachedData.forEach((f,i)=>{const chip=document.createElement('div');chip.className='file-chip';const label=document.createElement('span');label.textContent=`📄 ${f.name} · ${formatBytes(f.size||0)}`;const remove=document.createElement('button');remove.type='button';remove.dataset.file=String(i);remove.title='첨부 해제';remove.textContent='×';remove.onclick=()=>{attachedData.splice(i,1);renderAttachments()};chip.append(label,remove);attachedFilesEl.append(chip)})}
-    async function sendMessage(text){
-      text=text.trim();if(!text||generating)return;generating=true;sendEl.disabled=true;
-      conversation.push({role:'user',content:text});addMessage('user',text);
-      if(conversation.length===1)document.getElementById('historyTitle').textContent=text.slice(0,28);
-      inputEl.value='';inputEl.style.height='auto';
-      const started=performance.now(),pending=addMessage('assistant','응답을 생각하고 있습니다…','typing'),process=processPanel(pending,started);
-      const requestMessages=[];if(systemPrompt.value.trim())requestMessages.push({role:'system',content:systemPrompt.value.trim()});if(attachedData.length)requestMessages.push({role:'system',content:'다음 첨부 자료를 바탕으로 질문에 답하세요. 자료에 없는 내용은 구분해서 설명하세요.\n\n'+attachedData.map(f=>`[파일: ${f.name}]\n${f.content}`).join('\n\n')});requestMessages.push(...conversation);
-      try{
-        const requestBody=JSON.stringify({model:modelSelectEl.value,messages:requestMessages,max_tokens:Number(maxTokens.value),attachments:attachedData.map(f=>f.name)});if(new Blob([requestBody]).size>CHAT_REQUEST_MAX_BYTES)throw new Error(`첨부와 대화 내용을 합친 요청 크기가 ${formatBytes(CHAT_REQUEST_MAX_BYTES)}를 초과합니다. 파일을 줄이거나 일부만 첨부하세요.`);
-        const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:requestBody});
-        if(!r.ok){const data=await r.json();throw new Error(data.error||'응답을 받지 못했습니다.')}
-        if(!r.body)throw new Error('스트리밍 응답을 받을 수 없습니다.');
-        const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='',answer='',finalEvent=null;pending.classList.add('streaming');pending.querySelector('.message-body').textContent='';
-        while(true){
-          const {value,done}=await reader.read();
-          if(done)break;
-          buffer+=decoder.decode(value,{stream:true});
-          const lines=buffer.split('\n');
-          buffer=lines.pop()||'';
-          for(const line of lines){
-            if(!line.trim())continue;
-            const event=JSON.parse(line);
-            if(event.type==='token'){answer+=event.content||'';pending.querySelector('.message-body').textContent=answer;process.stream(answer)}
-            else if(event.type==='done'){finalEvent=event}
-            else if(event.type==='error'){throw new Error(event.error||'응답 생성 실패')}
-          }
-        }
-        buffer+=decoder.decode();
-        if(buffer.trim()){const event=JSON.parse(buffer);if(event.type==='done')finalEvent=event;else if(event.type==='error')throw new Error(event.error||'응답 생성 실패')}
-        if(!answer&&finalEvent?.message?.content)answer=finalEvent.message.content;
-        if(!answer)answer='응답 내용이 없습니다.';
-        conversation.push({role:'assistant',content:answer});pending.querySelector('.message-body').textContent=answer;pending.classList.add('done');pending.classList.remove('streaming','typing');process.finish(answer,finalEvent?.metrics,true);renderSources(answer,finalEvent?.sources||[]);persistHistory();
-      }catch(e){const answer=`오류: ${e.message}`;if(conversation.at(-1)?.role==='user')conversation.pop();pending.querySelector('.message-body').textContent=answer;pending.classList.add('done');pending.classList.remove('streaming','typing');process.finish(answer,null,false);renderSources(answer,[])}
-      finally{generating=false;sendEl.disabled=false;inputEl.focus();messagesEl.scrollTop=messagesEl.scrollHeight}
-    }
-    async function sendMessageLive(text){if(generating){activeChatController?.abort();return}text=text.trim();if(!text)return;generating=true;const controller=new AbortController();activeChatController=controller;sendEl.disabled=false;sendEl.classList.add('is-stop');sendEl.textContent='■';sendEl.title='생성 중지';conversation.push({role:'user',content:text});addMessage('user',text);if(conversation.length===1)document.getElementById('historyTitle').textContent=text.slice(0,28);inputEl.value='';inputEl.style.height='auto';chatAutoFollow=true;const started=performance.now(),pending=addMessage('assistant','응답을 생각하고 있습니다…','typing'),process=processPanel(pending,started),bodyEl=pending.querySelector('.message-body');const requestMessages=[];if(systemPrompt.value.trim())requestMessages.push({role:'system',content:systemPrompt.value.trim()});if(attachedData.length)requestMessages.push({role:'system',content:'다음 첨부 자료를 바탕으로 질문에 답하세요. 자료에 없는 내용은 구분해서 설명하세요.\n\n'+attachedData.map(f=>`[파일: ${f.name}]\n${f.content}`).join('\n\n')});requestMessages.push(...conversation);let answer='',displayed='',tokenQueue=[],finalEvent=null,followButton=null;const follow=()=>{if(chatAutoFollow){messagesEl.scrollTop=messagesEl.scrollHeight;followButton?.remove();followButton=null}else if(!followButton){followButton=document.createElement('button');followButton.className='chat-follow-paused';followButton.type='button';followButton.textContent='↓ 실시간 답변으로 이동';followButton.onclick=()=>{chatAutoFollow=true;follow()};messagesEl.append(followButton)}};const draw=force=>{if(force){displayed=answer;tokenQueue=[]}else if(tokenQueue.length){const take=Math.max(1,Math.ceil(tokenQueue.length/12));displayed+=tokenQueue.splice(0,take).join('')}bodyEl.textContent=displayed;follow()};const flushTimer=setInterval(()=>draw(false),18);try{const requestBody=JSON.stringify({model:modelSelectEl.value,messages:requestMessages,max_tokens:Number(maxTokens.value),attachments:attachedData.map(f=>f.name)});if(new Blob([requestBody]).size>CHAT_REQUEST_MAX_BYTES)throw new Error(`첨부와 대화 내용을 합친 요청 크기가 ${formatBytes(CHAT_REQUEST_MAX_BYTES)}를 초과합니다.`);const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:requestBody,signal:controller.signal});if(!r.ok){const data=await r.json();throw new Error(data.error||'응답을 받지 못했습니다.')}if(!r.body)throw new Error('스트리밍 응답을 받을 수 없습니다.');const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';pending.classList.add('streaming');bodyEl.textContent='';while(true){const chunk=await reader.read();if(chunk.done)break;buffer+=decoder.decode(chunk.value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop()||'';for(const line of lines){if(!line.trim())continue;const event=JSON.parse(line);if(event.type==='token'){answer+=event.content||'';tokenQueue.push(...Array.from(event.content||''));process.stream(answer)}else if(event.type==='done')finalEvent=event;else if(event.type==='error')throw new Error(event.error||'응답 생성 실패')}}buffer+=decoder.decode();if(buffer.trim()){const event=JSON.parse(buffer);if(event.type==='done')finalEvent=event;else if(event.type==='error')throw new Error(event.error||'응답 생성 실패')}if(!answer&&finalEvent?.message?.content)answer=finalEvent.message.content;if(!answer)answer='응답 내용이 없습니다.';clearInterval(flushTimer);draw(true);conversation.push({role:'assistant',content:answer});pending.classList.add('done');pending.classList.remove('streaming','typing');finishChatMarkdown(pending,answer);process.finish(answer,finalEvent?.metrics,true);renderSources(answer,finalEvent?.sources||[]);persistHistory()}catch(e){clearInterval(flushTimer);draw(true);pending.classList.add('done');pending.classList.remove('streaming','typing');if(e.name==='AbortError'){answer=answer||'생성이 중지되었습니다.';bodyEl.textContent=answer;conversation.push({role:'assistant',content:answer});process.finish(answer,null,false);persistHistory()}else{answer=`오류: ${e.message}`;if(conversation.at(-1)?.role==='user')conversation.pop();bodyEl.textContent=answer;process.finish(answer,null,false);const retry=document.createElement('button');retry.type='button';retry.className='chat-retry';retry.textContent='다시 생성';retry.onclick=()=>sendMessageLive(text);pending.children[1].append(retry)}renderSources(answer,[])}finally{clearInterval(flushTimer);followButton?.remove();if(activeChatController===controller)activeChatController=null;generating=false;sendEl.classList.remove('is-stop');sendEl.textContent='↑';sendEl.title='보내기';sendEl.disabled=false;inputEl.focus();if(chatAutoFollow)messagesEl.scrollTop=messagesEl.scrollHeight}}
-    document.getElementById('chatForm').onsubmit=e=>{e.preventDefault();sendMessageLive(inputEl.value)};inputEl.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessageLive(inputEl.value)}};inputEl.oninput=()=>{inputEl.style.height='auto';inputEl.style.height=Math.min(inputEl.scrollHeight,130)+'px'};document.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>sendMessageLive(b.textContent));document.getElementById('newChat').onclick=()=>{conversation=[];location.reload()};modelSelectEl.onchange=()=>{localStorage.setItem('minzday.selectedModel',modelSelectEl.value);conversation=[];currentChatId=crypto.randomUUID();document.getElementById('historyTitle').textContent='새로운 대화';loadModelSettings()};loadModels().then(()=>{loadModelSettings();loadHistory()});loadHealth();setInterval(loadHealth,15000);
-    function showPage(page,push=false,projectId=null){const archive=page==='portfolio'||page==='poc'||page==='presentations';const requestedProject=archive?(projectId||projectIdFromLocation(page)||(push?lastProjectId(page):currentProjectIds[page]||lastProjectId(page))):null;closeMobileDrawers();document.body.classList.toggle('archive-mode',archive);document.querySelectorAll('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page));if(archive){currentArchivePage=page;setArchiveChrome(page);renderProject(requestedProject,page)}if(push)history.pushState({},'',archive?projectUrl(requestedProject,page):'/');trackCurrentPage();scrollTo(0,0)}
+    async function sendMessageLive(text){if(generating){activeChatController?.abort();return}text=text.trim();const model=modelSelectEl.value;if(!text||!canSelectModel(model))return;const contextStart=archiveScope.begin();generating=true;modelSelectEl.disabled=true;const controller=new AbortController();activeChatController=controller;sendEl.disabled=false;sendEl.classList.add('is-stop');sendEl.textContent='■';sendEl.title='생성 중지';conversation.push({role:'user',content:text});addMessage('user',text);if(conversation.length===1)document.getElementById('historyTitle').textContent=text.slice(0,28);inputEl.value='';inputEl.style.height='auto';chatAutoFollow=true;const started=performance.now(),pending=addMessage('assistant','응답을 생각하고 있습니다…','typing'),process=processPanel(pending,started),bodyEl=pending.querySelector('.message-body');const requestMessages=[];if(systemPrompt.value.trim())requestMessages.push({role:'system',content:systemPrompt.value.trim()});if(attachedData.length)requestMessages.push({role:'system',content:'다음 첨부 자료를 바탕으로 질문에 답하세요. 자료에 없는 내용은 구분해서 설명하세요.\n\n'+attachedData.map(f=>`[파일: ${f.name}]\n${f.content}`).join('\n\n')});requestMessages.push(...conversation.slice(contextStart).map(({role,content})=>({role,content})));let answer='',displayed='',tokenQueue=[],finalEvent=null,followButton=null;const follow=()=>{if(chatAutoFollow){messagesEl.scrollTop=messagesEl.scrollHeight;followButton?.remove();followButton=null}else if(!followButton){followButton=document.createElement('button');followButton.className='chat-follow-paused';followButton.type='button';followButton.textContent='↓ 실시간 답변으로 이동';followButton.onclick=()=>{chatAutoFollow=true;follow()};messagesEl.append(followButton)}};const draw=force=>{if(force){displayed=answer;tokenQueue=[]}else if(tokenQueue.length){const take=Math.max(1,Math.ceil(tokenQueue.length/12));displayed+=tokenQueue.splice(0,take).join('')}bodyEl.textContent=displayed;follow()};const flushTimer=setInterval(()=>draw(false),18);try{const requestBody=JSON.stringify({model:modelSelectEl.selectedOptions[0]?.dataset.role||model,messages:requestMessages,dot_categories:archiveScope.codes(),max_tokens:Number(maxTokens.value),attachments:attachedData.map(f=>f.name)});if(new Blob([requestBody]).size>CHAT_REQUEST_MAX_BYTES)throw new Error(`첨부와 대화 내용을 합친 요청 크기가 ${formatBytes(CHAT_REQUEST_MAX_BYTES)}를 초과합니다.`);const r=await fetch('/api/home-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:requestBody,signal:controller.signal});if(!r.ok){if(r.status===401)await loadModels();const data=await r.json();throw new Error(data.error||'응답을 받지 못했습니다.')}if(!r.body)throw new Error('스트리밍 응답을 받을 수 없습니다.');const reader=r.body.getReader(),decoder=new TextDecoder();let buffer='';pending.classList.add('streaming');bodyEl.textContent='';while(true){const chunk=await reader.read();if(chunk.done)break;buffer+=decoder.decode(chunk.value,{stream:true});const lines=buffer.split('\n');buffer=lines.pop()||'';for(const line of lines){if(!line.trim())continue;const event=JSON.parse(line);if(event.type==='token'){answer+=event.content||'';tokenQueue.push(...Array.from(event.content||''));process.stream(answer)}else if(event.type==='done')finalEvent=event;else if(event.type==='error')throw new Error(event.error||'응답 생성 실패')}}buffer+=decoder.decode();if(buffer.trim()){const event=JSON.parse(buffer);if(event.type==='done')finalEvent=event;else if(event.type==='error')throw new Error(event.error||'응답 생성 실패')}if(!answer&&finalEvent?.message?.content)answer=finalEvent.message.content;if(!answer)answer='응답 내용이 없습니다.';clearInterval(flushTimer);draw(true);conversation.push({role:'assistant',content:answer,model});pending.classList.add('done');pending.classList.remove('streaming','typing');finishChatMarkdown(pending,answer);process.finish(answer,finalEvent?.metrics,true,finalEvent?.sources);renderSources(answer,finalEvent?.sources||[]);archiveScope.show(pending,finalEvent);persistHistory(model)}catch(e){clearInterval(flushTimer);draw(true);pending.classList.add('done');pending.classList.remove('streaming','typing');if(e.name==='AbortError'){answer=answer||'생성이 중지되었습니다.';bodyEl.textContent=answer;conversation.push({role:'assistant',content:answer,model});process.finish(answer,null,false);persistHistory(model)}else{answer=`오류: ${e.message}`;if(conversation.at(-1)?.role==='user')conversation.pop();bodyEl.textContent=answer;process.finish(answer,null,false);const retry=document.createElement('button');retry.type='button';retry.className='chat-retry';retry.textContent='다시 생성';retry.onclick=()=>sendMessageLive(text);pending.children[1].append(retry)}renderSources(answer,[])}finally{clearInterval(flushTimer);followButton?.remove();if(activeChatController===controller)activeChatController=null;generating=false;archiveScope.finish();document.getElementById("homeQuota").refresh?.();modelSelectEl.disabled=false;sendEl.classList.remove('is-stop');sendEl.textContent='↑';sendEl.title='보내기';sendEl.disabled=false;inputEl.focus();if(chatAutoFollow)messagesEl.scrollTop=messagesEl.scrollHeight}}
+    document.getElementById('chatForm').onsubmit=e=>{e.preventDefault();sendMessageLive(inputEl.value)};inputEl.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessageLive(inputEl.value)}};inputEl.oninput=()=>{inputEl.style.height='auto';inputEl.style.height=Math.min(inputEl.scrollHeight,130)+'px'};document.querySelectorAll('.suggestion').forEach(b=>b.onclick=()=>sendMessageLive(b.textContent));document.getElementById('newChat').onclick=()=>{conversation=[];location.reload()};modelSelectEl.onchange=()=>{conversation=[];archiveScope.reset();currentChatId=crypto.randomUUID();document.getElementById('historyTitle').textContent='새로운 대화';loadModelSettings()};loadModels().then(loadHistory);loadHealth();setInterval(loadHealth,15000);
+    function showPage(page,push=false,projectId=null){if(page==='home')projectLab.querySelector('video')?.pause();const archive=page==='portfolio'||page==='poc'||page==='presentations';const requestedProject=archive?(projectId||projectIdFromLocation(page)||(push?lastProjectId(page):currentProjectIds[page]||lastProjectId(page))):null;closeMobileDrawers();document.body.classList.toggle('archive-mode',archive);if(!archive){archiveScope.refresh();document.getElementById("homeQuota").refresh?.()}document.querySelectorAll('[data-page]').forEach(a=>a.classList.toggle('active',a.dataset.page===page));if(archive){currentArchivePage=page;setArchiveChrome(page);renderProject(requestedProject,page)}if(push)history.pushState({},'',archive?projectUrl(requestedProject,page):'/');trackCurrentPage();scrollTo(0,0)}
+    addEventListener('popstate',()=>projectLab.querySelector('.pause-notice[open]')?.close());
     document.querySelectorAll('[data-page]').forEach(a=>a.onclick=e=>{e.preventDefault();showPage(a.dataset.page,true)});addEventListener('popstate',()=>showPage(archivePageFromLocation()));showPage(archivePageFromLocation());
   </script>
 </body>
@@ -1214,6 +1353,8 @@ def build_html():
         HTML_PAGE.replace("__PROJECTS_JSON__", projects_as_json())
         .replace("__POC_PROJECTS_JSON__", poc_projects_as_json())
         .replace("__PRESENTATIONS_JSON__", presentations_as_json())
+        .replace("__HOME_SCOPE_CSS__", Path(__file__).with_name("home_scope.css").read_text(encoding="utf-8"))
+        .replace("__HOME_SCOPE_JS__", Path(__file__).with_name("home_scope.js").read_text(encoding="utf-8"))
     )
 
 
@@ -1834,14 +1975,7 @@ def request_ip(scope):
 
 
 def admin_session(scope):
-    raw_cookie = scope_headers(scope).get("cookie", "")
-    cookie = SimpleCookie()
-    try:
-        cookie.load(raw_cookie)
-    except Exception:
-        return None
-    token = cookie.get(SESSION_COOKIE)
-    return ADMIN_AUTH.verify_session(token.value if token else "")
+    return ADMIN_AUTH.verify_session(cookie_value(scope, SESSION_COOKIE))
 
 
 def valid_analytics_date(value):
@@ -1938,6 +2072,7 @@ async def app(scope, receive, send):
     """Uvicorn에서 사용하는 최소 ASGI 애플리케이션."""
     if scope["type"] == "lifespan":
         metrics_task = None
+        gpt_task = None
         meta_cleanup_task = None
         master_press_tasks = []
         owns_master_press_worker_lock = False
@@ -1950,6 +2085,7 @@ async def app(scope, receive, send):
                     await asyncio.to_thread(capture_system_metrics)
                 except (OSError, ValueError, RuntimeError) as error:
                     print(f"Initial system metrics collection failed: {error}", file=sys.stderr)
+                gpt_task = asyncio.create_task(shared_gpt.retry_loop())
                 metrics_task = asyncio.create_task(collect_system_metrics())
                 meta_web = importlib.import_module("PoC.14-meta-document-mcp.meta_mcp.web")
                 meta_cleanup_task = asyncio.create_task(meta_web.housekeeping())
@@ -1961,6 +2097,9 @@ async def app(scope, receive, send):
                     print("Master Press background workers disabled (set MASTER_PRESS_BACKGROUND_ENABLED=1 to enable).", file=sys.stderr)
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
+                if gpt_task is not None:
+                    gpt_task.cancel()
+                    await asyncio.gather(gpt_task, return_exceptions=True)
                 if meta_cleanup_task is not None:
                     meta_cleanup_task.cancel()
                     await asyncio.gather(meta_cleanup_task, return_exceptions=True)
@@ -2023,6 +2162,9 @@ async def app(scope, receive, send):
             )
 
     send = monitored_send
+    if dot_web.handles(path):
+        await dot_web.app(scope, receive, send, bool(admin_session(scope)), env_first("OPENAI_API_KEY", "OpenAI_API_KEY"))
+        return
 
     shortcut_path = path.rstrip("/") or "/"
     shortcut_target = POC_SHORTCUT_REDIRECTS.get(shortcut_path)
@@ -2168,18 +2310,20 @@ async def app(scope, receive, send):
             await send({"type": "http.response.body", "body": body})
             return
         request_headers = scope_headers(scope)
-        radar_cookie_match = re.search(
-            r"(?:^|;\s*)poc08_admin_session=([^;]+)",
-            request_headers.get("cookie", ""),
-        )
-        radar_login_path = f"{AI_COMMON_RADAR_BASE_PATH}/settings/login"
+        relative_path = path[len(AI_COMMON_RADAR_BASE_PATH):] or "/"
+        route = relative_path.rstrip("/")
         parent_admin = admin_session(scope)
-        if (
-            method in {"POST", "PUT", "PATCH"}
-            and path != radar_login_path
-            and not parent_admin
-            and not radar_cookie_match
+        if route in {"/settings/login", "/settings/logout", "/api/settings/admin-password"} or (
+            route == "/settings" and not parent_admin
         ):
+            target = b"/admin"
+            if not parent_admin and route in {"/settings","/settings/login"}:
+                target += b"?next=" + (AI_COMMON_RADAR_BASE_PATH + "/settings").encode("ascii")
+            await send({"type":"http.response.start", "status":303,
+                        "headers":[(b"location",target),(b"cache-control",b"no-store")]})
+            await send({"type":"http.response.body","body":b""})
+            return
+        if (method in {"POST", "PUT", "PATCH"} or route.startswith("/api/settings/")) and not parent_admin:
             body = json.dumps(
                 {"detail": "홈페이지 관리자 로그인이 필요합니다."},
                 ensure_ascii=False,
@@ -2193,7 +2337,6 @@ async def app(scope, receive, send):
             await send({"type": "http.response.body", "body": body})
             return
 
-        relative_path = path[len(AI_COMMON_RADAR_BASE_PATH):] or "/"
         collection_marker = Path(__file__).parent / "PoC" / "08-AICommonPlatformRadar" / "data" / "collection.disabled"
         if method == "POST" and relative_path.rstrip("/") in {"/api/collect/run", "/api/maintenance/reparse"} and collection_marker.is_file():
             body = json.dumps({"detail": "공고·첨부 수집이 비활성화되어 있습니다. 설정에서 활성화하세요."}, ensure_ascii=False).encode("utf-8")
@@ -2213,11 +2356,9 @@ async def app(scope, receive, send):
             # The incoming value is never forwarded. This derived token is added
             # only after the parent admin_session check above succeeds.
             upstream_headers["X-PoC08-Proxy-Token"] = AI_COMMON_RADAR_PROXY_TOKEN
-        if radar_cookie_match:
-            upstream_headers["Cookie"] = f"poc08_admin_session={radar_cookie_match.group(1)}"
         if request_headers.get("host"):
             upstream_headers["Host"] = request_headers["host"]
-        for forwarded_name in ("authorization", "origin", "referer"):
+        for forwarded_name in ("origin", "referer"):
             if request_headers.get(forwarded_name):
                 upstream_headers[forwarded_name.title()] = request_headers[forwarded_name]
         upstream_body = None
@@ -2355,15 +2496,14 @@ async def app(scope, receive, send):
                 relative_path.startswith("/api/watch/admin/")
                 or relative_path.startswith("/api/watch/test-broadcasts")
             )
-            watch_admin_token = request_headers.get("x-watch-admin-token", "")
-            if (
-                is_poc07_admin_path
-                and admin_session(scope)
-                and NATIONAL_ASSEMBLY_ADMIN_TOKEN
-            ):
-                watch_admin_token = NATIONAL_ASSEMBLY_ADMIN_TOKEN
-            if watch_admin_token:
-                upstream_headers["X-Watch-Admin-Token"] = watch_admin_token[:200]
+            if is_poc07_admin_path:
+                if not admin_session(scope) or not NATIONAL_ASSEMBLY_ADMIN_TOKEN:
+                    await send({"type":"http.response.start", "status":401, "headers":[
+                        (b"content-type", b"application/json"),(b"cache-control",b"no-store")]})
+                    await send({"type":"http.response.body", "body":json.dumps(
+                        {"detail":"홈페이지 관리자 로그인이 필요합니다."}).encode()})
+                    return
+                upstream_headers["X-Watch-Admin-Token"] = NATIONAL_ASSEMBLY_ADMIN_TOKEN
             if method in {"POST", "PUT", "DELETE"}:
                 upstream_body = await read_request_body(receive)
                 if len(upstream_body) > 65_536:
@@ -2438,7 +2578,16 @@ async def app(scope, receive, send):
         return
     if path.startswith(presentation_prefix) and method in {"GET", "HEAD"}:
         slug = path.removeprefix(presentation_prefix).strip("/")
-        target = presentation_file(slug)
+        source = presentation_source(slug)
+        target = source[0] if source else None
+        if target and target.suffix in VIDEO_TYPES:
+            query = url_parse.parse_qs(scope.get("query_string", b""))
+            await stream_video(
+                send, target, source[1], method,
+                range_header=scope_headers(scope).get("range"),
+                download=query.get(b"download") == [b"1"],
+            )
+            return
         await stream_html_file(
             send,
             target or Path("/presentation-not-found"),
@@ -2538,6 +2687,48 @@ async def app(scope, receive, send):
             body = json.dumps({"tracked": False, "error": f"통계 저장 실패: {error}"}, ensure_ascii=False).encode("utf-8")
         content_type = "application/json; charset=utf-8"
         extra_headers.append((b"cache-control", b"no-store"))
+    elif path.startswith(field_admin.PREFIX):
+        content_type = "application/json; charset=utf-8"
+        extra_headers.append((b"cache-control", b"no-store"))
+        headers = scope_headers(scope)
+        if not admin_session(scope):
+            status = 401
+        elif method != "POST":
+            status = 405
+        elif (headers.get("origin") != "https://" + headers.get("host", "")
+              or headers.get("content-type", "").split(";")[0] != "application/json"):
+            status = 403
+        else:
+            status = await field_admin.write(path.removeprefix(field_admin.PREFIX), await read_request_body(receive))
+        body = json.dumps({"ok": status == 200}).encode()
+    elif path in ("/api/admin/google/start", "/api/admin/google/complete") and method == "POST":
+        content_type = "application/json; charset=utf-8"
+        extra_headers.append((b"cache-control", b"no-store"))
+        try:
+            raw = await read_request_body(receive)
+            if len(raw) > 16384:
+                raise google_admin.SignInError(413, "로그인 요청이 너무 큽니다.")
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError()
+            result, cookies = await asyncio.to_thread(
+                google_admin.handle_login, ADMIN_AUTH, path.rsplit("/", 1)[1],
+                scope_headers(scope), payload, cookie_value(scope, google_admin.CHALLENGE_COOKIE),
+                bool(admin_session(scope)),
+            )
+            extra_headers.extend((b"set-cookie", value) for value in cookies)
+        except google_admin.SignInError as error:
+            status, result = error.status, {"error": str(error)}
+        except (ValueError, UnicodeError, RecursionError):
+            status, result = 400, {"error": "로그인 요청을 확인하세요."}
+        except (sqlite3.Error, OSError):
+            status, result = 503, {"error": "지금은 로그인할 수 없습니다."}
+        body = json.dumps(result, ensure_ascii=False).encode()
+    elif path == "/api/admin/login" and method == "POST" and ADMIN_AUTH.mode != "setup":
+        status = 410
+        content_type = "application/json; charset=utf-8"
+        extra_headers.append((b"cache-control", b"no-store"))
+        body = json.dumps({"error": "Google 계정으로 로그인하세요."}).encode()
     elif path == "/api/admin/login" and method == "POST":
         try:
             raw_body = await read_request_body(receive)
@@ -2562,6 +2753,9 @@ async def app(scope, receive, send):
         content_type = "application/json; charset=utf-8"
         extra_headers.append((b"cache-control", b"no-store"))
     elif path == "/api/admin/logout" and method == "POST":
+        if ADMIN_AUTH.google:
+            ADMIN_AUTH.google.logout(cookie_value(scope, SESSION_COOKIE))
+        extra_headers.append((b"set-cookie", google_admin.challenge_cookie()))
         body = json.dumps({"authenticated": False}, ensure_ascii=False).encode("utf-8")
         content_type = "application/json; charset=utf-8"
         extra_headers.extend([
@@ -2592,7 +2786,12 @@ async def app(scope, receive, send):
         else:
             try:
                 changed = None
-                if method in {"POST", "PUT"}:
+                headers = scope_headers(scope)
+                if method in {"POST", "PUT"} and headers.get("content-type") == "application/octet-stream":
+                    changed = await receive_video(headers, receive, method)
+                    if changed is None:
+                        status = 202
+                elif method in {"POST", "PUT"}:
                     raw_body = await read_request_body(receive)
                     payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
                     if not isinstance(payload, dict):
@@ -2604,7 +2803,6 @@ async def app(scope, receive, send):
                             payload.get("html", ""),
                             payload.get("filename", ""),
                         )
-                        status = 201
                     else:
                         changed = await asyncio.to_thread(
                             update_presentation,
@@ -2613,16 +2811,18 @@ async def app(scope, receive, send):
                             payload.get("html") if "html" in payload else None,
                             payload.get("filename", ""),
                         )
+                if changed and method == "POST":
+                    status = 201
                 body = json.dumps(
                     {
                         "created": changed if method == "POST" else None,
                         "updated": changed if method == "PUT" else None,
-                        "items": await asyncio.to_thread(load_presentations),
+                        "items": await asyncio.to_thread(load_presentations) if status != 202 else [],
                     },
                     ensure_ascii=False,
                 ).encode("utf-8")
             except (ValueError, json.JSONDecodeError, UnicodeDecodeError) as error:
-                status = 400
+                status = 413 if isinstance(error, VideoTooLarge) else 400
                 body = json.dumps({"error": str(error)}, ensure_ascii=False).encode("utf-8")
             except OSError as error:
                 status = 500
@@ -2674,6 +2874,7 @@ async def app(scope, receive, send):
         content_type = "application/json; charset=utf-8"
         extra_headers.append((b"cache-control", b"no-store"))
     elif path == "/api/history" and method == "GET":
+        extra_headers.append((b"cache-control", b"private, no-store"))
         try:
             query = url_parse.parse_qs(scope.get("query_string", b"").decode("utf-8"))
             client_id = query.get("client_id", [""])[0]
@@ -2682,24 +2883,33 @@ async def app(scope, receive, send):
                 raise ValueError("client_id가 필요합니다.")
             result, storage, warning = await asyncio.to_thread(list_history, client_id, account_id)
             body = json.dumps({"configured": supabase_configured(), "storage": storage, "warning": warning, "items": result}, ensure_ascii=False).encode("utf-8")
-        except ValueError as error:
+        except ValueError:
             status = 400
-            body = json.dumps({"configured": supabase_configured(), "error": str(error)}, ensure_ascii=False).encode("utf-8")
+            body = json.dumps({"error": "대화 이력 조회 정보를 확인해 주세요."}, ensure_ascii=False).encode("utf-8")
+        except (OSError, RuntimeError):
+            status = 503
+            body = json.dumps({"error": "대화 이력을 불러오지 못했습니다."}, ensure_ascii=False).encode("utf-8")
         content_type = "application/json; charset=utf-8"
     elif path == "/api/history" and method == "POST":
+        extra_headers.append((b"cache-control", b"private, no-store"))
         try:
             record = json.loads((await read_request_body(receive)).decode("utf-8"))
             required = {"id", "client_id", "title", "model", "messages"}
-            if not required.issubset(record) or not isinstance(record["messages"], list):
+            if (not isinstance(record, dict) or not required.issubset(record)
+                    or not all(isinstance(record[k], str) and record[k] for k in ("id", "client_id"))
+                    or not isinstance(record["messages"], list)):
                 raise ValueError("잘못된 대화 이력 형식입니다.")
             payload = {key: record[key] for key in required}
             payload["account_id"] = record.get("account_id") or None
             payload["scope_type"] = record.get("scope_type") or ("account" if payload["account_id"] else "device")
             result, storage, warning = await asyncio.to_thread(save_history, payload)
             body = json.dumps({"saved": True, "storage": storage, "warning": warning, "item": result}, ensure_ascii=False).encode("utf-8")
-        except (ValueError, RuntimeError, json.JSONDecodeError, TimeoutError) as error:
+        except ValueError:
+            status = 400
+            body = json.dumps({"saved": False, "error": "대화 이력 형식을 확인해 주세요."}, ensure_ascii=False).encode("utf-8")
+        except (OSError, RuntimeError):
             status = 503
-            body = json.dumps({"saved": False, "error": str(error)}, ensure_ascii=False).encode("utf-8")
+            body = json.dumps({"saved": False, "error": "대화 이력을 저장하지 못했습니다."}, ensure_ascii=False).encode("utf-8")
         content_type = "application/json; charset=utf-8"
     elif (path == MASTER_PRESS_API_BASE or path.startswith(f"{MASTER_PRESS_API_BASE}/")) and method in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
         try:
@@ -2875,6 +3085,46 @@ async def app(scope, receive, send):
         result = await asyncio.to_thread(cached_health_status)
         body = json.dumps(result, ensure_ascii=False).encode("utf-8")
         content_type = "application/json; charset=utf-8"
+    elif path == "/api/shared/gpt/quotas" and method in {"GET", "HEAD"}:
+        try:
+            summary = await asyncio.to_thread(shared_gpt.quota_summary)
+        except shared_gpt.Unavailable:
+            status, summary = 503, {"error": "quota_unavailable"}
+        body = json.dumps(summary, ensure_ascii=False).encode("utf-8")
+        content_type = "application/json; charset=utf-8"
+        extra_headers.append((b"cache-control", b"no-store"))
+    elif path == "/api/home-chat/models" and method == "GET":
+        try:
+            options = await asyncio.to_thread(home_chat.model_options, admin_session(scope))
+        except shared_gpt.Unavailable as error:
+            status, options = error.status, {"error":str(error)}
+        body = json.dumps(options, ensure_ascii=False).encode("utf-8")
+        content_type = "application/json; charset=utf-8"
+        extra_headers.extend([(b"cache-control", b"private, no-store"), (b"vary", b"Cookie")])
+    elif path == "/api/home-chat" and method == "POST":
+        content_type = "application/json; charset=utf-8"
+        extra_headers.append((b"cache-control", b"no-store"))
+        try:
+            payload = json.loads((await read_request_body(receive)).decode("utf-8"))
+            request, sources, route, archive = await asyncio.to_thread(home_chat.prepare_chat, payload, admin_session(scope))
+            api_key = env_first("OPENAI_API_KEY", "OpenAI_API_KEY")
+            if api_key:
+                event_id = await asyncio.to_thread(shared_gpt.reserve, route, request)
+        except shared_gpt.Unavailable as error:
+            status = error.status
+            body = json.dumps({"error":str(error)}, ensure_ascii=False).encode("utf-8")
+        except PermissionError as error:
+            status = 401
+            body = json.dumps({"error": str(error)}, ensure_ascii=False).encode("utf-8")
+        except ValueError as error:
+            status = 400
+            body = json.dumps({"error": str(error)}, ensure_ascii=False).encode("utf-8")
+        else:
+            if api_key:
+                await home_chat.stream_chat(send, request, sources, api_key, event_id, archive)
+                return
+            status = 503
+            body = json.dumps({"error": "OpenAI 채팅 설정을 확인해 주세요."}, ensure_ascii=False).encode("utf-8")
     elif path == "/api/models" and method == "GET":
         try:
             remote_models = upstage_chat_model_options()
@@ -3294,13 +3544,24 @@ async def app(scope, receive, send):
 
             await send({"type": "http.response.body", "body": b"", "more_body": False})
             return
-    elif path == "/admin" and method in {"GET", "HEAD"}:
-        body = ADMIN_HTML.encode("utf-8")
+    elif path in {"/admin", "/admin/google"} and method in {"GET", "HEAD"}:
+        mode = ADMIN_AUTH.mode
+        session = admin_session(scope)
+        if mode == "locked":
+            status, body = 503, "관리자 계정 설정을 확인하세요.".encode()
+        elif path == "/admin/google" and (mode != "setup" or not session):
+            status, body = 303, b""
+            extra_headers.append((b"location", b"/admin"))
+        elif path == "/admin/google" or (mode == "google" and not session):
+            body = GOOGLE_LOGIN_HTML.replace("__SETUP__", json.dumps(mode == "setup")).encode()
+            extra_headers.append((b"cross-origin-opener-policy", b"same-origin-allow-popups"))
+        else:
+            body = dashboard_html(mode == "setup").encode("utf-8")
         content_type = "text/html; charset=utf-8"
         extra_headers.extend([
             (b"cache-control", b"no-store"),
             (b"x-frame-options", b"DENY"),
-            (b"referrer-policy", b"same-origin"),
+            (b"referrer-policy", b"strict-origin-when-cross-origin"),
         ])
     elif path == "/health":
         body = json.dumps(

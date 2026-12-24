@@ -2080,3 +2080,18 @@ body.meeting-report-print-mode .meeting-source-quotes { display: none; }
 .meeting-supplementary-hint { flex:0 0 auto; color:#7b879b; font-size:11px; line-height:1.5; }
 @media(max-width:760px) { .meeting-source-view > .meeting-supplementary { padding:4px 14px; } }
 .meeting-expansion-tag { display:inline-block; padding:3px 8px; border:1px solid #e5c674; border-radius:999px; background:#fff4d6; color:#805200; font-size:12px; font-weight:600; line-height:1.5; vertical-align:middle; }
+
+/* Full live captions beside the stream. Topic summaries are below the player. */
+.raw-transcript.is-live .transcript-lines { scroll-behavior:auto; }
+.raw-transcript.is-live .transcript-line.transcript-verbatim {
+  grid-template-columns:minmax(0,1fr) 54px; gap:10px; padding:11px 5px;
+}
+.raw-transcript.is-live .transcript-verbatim .transcript-text {
+  margin:0; color:#edf3fa; font-size:14px; font-weight:450; line-height:1.7;
+  white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.raw-transcript.is-live .transcript-verbatim .transcript-time {
+  display:block; margin-top:4px; color:#a2bad5; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.transcript-verbatim .transcript-origin { color:#a6caff; font-size:11px; font-weight:700; }
+.raw-transcript.is-live .transcript-verbatim.is-latest { padding-left:9px; border-left-color:#62d6b0; }

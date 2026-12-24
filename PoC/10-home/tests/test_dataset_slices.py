@@ -184,9 +184,16 @@ def test_private_bundle_routes_require_admin(tmp_path, monkeypatch):
     client=TestClient(create_app(engine,auto_collect=False))
     base='/poc/home/api/project-collection/slices'
     assert client.get(base).status_code==200
-    for path in ['/start', '/jobs/'+('a'*32), '/jobs/'+('a'*32)+'/download']:
+    assert client.get(base+'/start').status_code == 405
+    assert client.post(base+'/start').status_code == 401
+    for path in ['/jobs/'+('a'*32), '/jobs/'+('a'*32)+'/download']:
         assert client.get(base+path).status_code==401
     assert not (tmp_path/'runtime/dataset-slices').exists()
+    with patch('backend.app.authenticated', return_value=True), patch.object(ds.SliceJobs, 'start', return_value={'id':'test-job'}) as start:
+        response = client.post(base+'/start', params={'target': ds.TARGET, 'mode':'full', 'golden':'false'})
+        assert response.status_code == 200 and response.json()['id'] == 'test-job'
+        assert response.headers['cache-control'] == 'no-store'
+        start.assert_called_once_with(ds.TARGET, 'full', '2026-10-22T00:00', False)
     engine.dispose()
 
 

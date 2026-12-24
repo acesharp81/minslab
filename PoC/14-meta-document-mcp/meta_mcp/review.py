@@ -14,13 +14,14 @@ from .evidence import (
     MAX_CHARS,
     clean,
     collect,
+    distinct_values,
     extract,
     fact,
     identifier,
     matches_for,
     status,
 )
-from .metadata import fits, read_metadata
+from .metadata import amendment_notices, fits, read_metadata
 from .package import DocumentError
 
 TEMPLATE = "event"
@@ -107,19 +108,32 @@ def template_for(job):
     return data, template
 
 
+def add_notices(job, src, rules):
+    affected = set()
+    for key, notice in amendment_notices(src, rules):
+        items = job.setdefault("notices", {}).setdefault(key, [])
+        if notice not in items:
+            items.append(notice)
+            affected.add(key)
+    return affected
+
+
 def register(job, spec):
     if len(job["sources"]) >= MAX_SOURCES:
         raise DocumentError("INVALID_VALUE", "자료를 6건까지 등록할 수 있습니다.")
-    src = collect(spec, job["project_id"])
+    src = collect(spec, job["project_id"], job["sources"])
     if any((s["sha256"], s["as_of"]) == (src["sha256"], src["as_of"]) for s in job["sources"]):
         raise DocumentError("INVALID_VALUE", "같은 기준일의 자료가 등록되어 있습니다.")
-    additions = list(read_metadata(src, field_rules(job)) if "form" in job else extract(src))
+    rules = field_rules(job)
+    before = {key: distinct_values(job, key) for key in rules}
+    additions = list(read_metadata(src, rules) if "form" in job else extract(src))
     if len(additions) + len(job["facts"]) > MAX_FACTS:
         raise DocumentError("INVALID_VALUE", "후보가 너무 많습니다. 필요한 문단만 등록하세요.")
     job["sources"].append(src)
     job["facts"].extend(additions)
-    for key in field_rules(job):
-        if any(f["source"] == src["id"] for f in matches_for(job, key)):
+    affected = add_notices(job, src, rules)
+    for key in rules:
+        if key in affected or distinct_values(job, key) != before[key]:
             invalidate(job, key)
     job["snapshot"] = None
 
@@ -128,24 +142,56 @@ def remove_source(job, source_id):
     if not any(s["id"] == source_id for s in job["sources"]):
         raise DocumentError("ACCESS_DENIED", "이 작업의 자료를 선택하세요.")
     job["sources"] = [s for s in job["sources"] if s["id"] != source_id]
-    affected = [
-        key for key in field_rules(job) if any(f["source"] == source_id for f in matches_for(job, key))
-    ]
+    before = {key: distinct_values(job, key) for key in field_rules(job)}
+    removed = {f["id"] for f in job["facts"] if f["source"] == source_id}
     job["facts"] = [f for f in job["facts"] if f["source"] != source_id]
-    for key in affected:
-        invalidate(job, key)
+    for key, previous in before.items():
+        notices = job.get("notices", {}).get(key, [])
+        changed = any(n["source"] == source_id for n in notices)
+        if changed:
+            job["notices"][key] = [n for n in notices if n["source"] != source_id]
+        item = job["reviews"].get(key, {})
+        lost = item.get("fact_id") in removed
+        if lost or changed or distinct_values(job, key) != previous:
+            invalidate(job, key)
+            if lost:
+                item.update(value="", fact_version=None, evidence="", reason="", method="manual")
     job["snapshot"] = None
 
 
 def invalidate(job, key):
     review = job["reviews"].get(key)
     if review:
+        if review["state"] == "confirmed":
+            job["metrics"]["reopened"] += 1
         review["state"] = "draft"
         review.pop("confirmed_by", None)
         review.pop("confirmed_at", None)
         if not any(f["id"] == review["fact_id"] for f in matches_for(job, key)):
             review["fact_id"] = None
-        job["metrics"]["reopened"] += 1
+        if status(job, key) == "conflict":
+            review["reason"] = ""
+        if "summary" in job:
+            output = job["summary"]["output"]
+            if (
+                key != output
+                and job["origin"]["mapping"][key] in expressions.current(job, output)["inputs"]
+            ):
+                invalidate(job, output)
+
+
+def check_summary_version(job):
+    """Older saved summaries lack the input versions needed to authorize output."""
+    if "summary" not in job:
+        return
+    key = job["summary"]["output"]
+    item = job["reviews"][key]
+    if item["state"] == "confirmed" and item.get("input_versions") != expressions.versions(
+        job, expressions.current(job, key)
+    ):
+        invalidate(job, key)
+        job["snapshot"] = None
+        job.pop("grant", None)
 
 
 def validate(job, key, review):
@@ -259,7 +305,11 @@ def review_field(job, key, edits, *, confirm):
     if expression:
         if edits["fact_id"] is not None or edits["evidence"] or edits["reason"]:
             raise DocumentError("INVALID_VALUE", "요약의 근거는 규칙에서 선택하세요.", [key])
-        review.update(method="summary", expression_version=expression["version"])
+        review.update(
+            method="summary",
+            expression_version=expression["version"],
+            input_versions=expressions.versions(job, expression),
+        )
         manual = False
     if confirm:
         validate(job, key, review)
@@ -270,13 +320,22 @@ def review_field(job, key, edits, *, confirm):
         job["metrics"]["manual"] += 1
     if prev and prev["value"] != edits["value"]:
         job["metrics"]["edits"] += 1
+    if (
+        confirm
+        and prev
+        and job.get("origin", {}).get("mapping", {}).get(key) not in (None, "", "@summary")
+    ):
+        if not prev.get("rechecked"):
+            job["metrics"]["rechecked"] = job["metrics"].get("rechecked", 0) + 1
+        review["rechecked"] = True
+    elif prev.get("rechecked"):
+        review["rechecked"] = True
     if "summary" in job and not expression and prev:
         output = job["summary"]["output"]
         source = job["origin"]["mapping"][key]
         if (
             source in expressions.current(job, output)["inputs"]
             and job["reviews"][output]["state"] == "confirmed"
-            and any(prev[k] != edits[k] for k in edits)
         ):
             invalidate(job, output)
     job["reviews"][key] = review
@@ -367,9 +426,18 @@ def view(job):
         active = expressions.current(job, field["id"])
         if active:
             field.update(max_limit=field["limit"], limit=active["limit"], status="candidate")
+    summary = {}
+    if "summary" in job:
+        output = job["summary"]["output"]
+        active = expressions.current(job, output)
+        summary["summary_inputs"] = expressions.resolved_inputs(job)
+        summary["summary_outdated"] = job["reviews"][output].get(
+            "input_versions"
+        ) != expressions.versions(job, active)
     return {
         **{k: v for k, v in job.items() if k not in ("reviewer", "snapshot", "form", "hwpx", "grant")},
         "connected": bool(job.get("grant")),
+        **summary,
         "snapshot_id": job["snapshot"]["id"] if job["snapshot"] else None,
         "fields": fields,
         "blocks": template["blocks"],

@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from poc10_pause import home_paused, SUMMARY
+
 BASE_DIR = Path(__file__).parent
 PROJECTS_DIR = BASE_DIR / 'projects'
 POC_DIR = BASE_DIR / 'PoC'
@@ -17,6 +19,9 @@ def _load_collection(root_dir: Path, label: str) -> list[dict]:
             metadata = json.loads(metadata_path.read_text(encoding='utf-8'))
             if metadata.get('menu_group') == 'hidden':
                 continue
+            if metadata.get('id') == 'home' and metadata.get('app_path') == '/poc/home/' and home_paused():
+                metadata.update(title='더주택', lifecycle='read-only', summary=SUMMARY,
+                                app_caption='주택공급 현황 조회', app_policy=SUMMARY)
             project_dir = metadata_path.parent
             entry_file = metadata.get('entry_file', 'main.py')
             source_path = project_dir / entry_file

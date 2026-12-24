@@ -10,8 +10,7 @@ import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from threading import Lock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +18,12 @@ from ..adapters.national_assembly.base import SourcePayload
 from ..db.executive_audio_repository import ExecutiveAudioRepository
 from ..db.live_repository import CaptionRevision
 from ..db.schedule_repository import SourceVersionInput
-from ..services.mistral_budget import mistral_usage_cost_usd
+from ..services import caption_gaps
+from ..services.free_transcription import FreeTranscriber
 from ..storage.raw_store import RawStore
 
 
-PARSER_VERSION = "ai-audio-transcription/1.1"
-TRANSCRIPTION_SLOT = Lock()
+PARSER_VERSION = "ai-audio-transcription/2.0"
 MAX_AUDIO_WORKERS = 4
 
 
@@ -126,7 +125,9 @@ def persist_transcription(
     base_offset = int(
         chunk.get("start_offset_ms", chunk_number * int(chunk["duration_ms"]))
     )
+    provider = result.usage_metadata.get("provider", "mistral")
     received_at = datetime.now(timezone.utc)
+    captured_at = chunk.get("captured_at")
     inserted = 0
     source = SourceVersionInput(
         source_type="ai_audio_transcription", source_url=stream_url,
@@ -142,19 +143,21 @@ def persist_transcription(
                    if continuation_speaker and first_source_speaker else {})
     for index, segment in enumerate(result.segments):
         source_speaker = str(segment["speaker"])
-        speaker = speaker_map.get(source_speaker) or f"chunk-{chunk_number}:{source_speaker}"
+        speaker = (speaker_map.get(source_speaker) or f"chunk-{chunk_number}:{source_speaker}") if source_speaker else None
+        event_time = (captured_at - timedelta(milliseconds=chunk["duration_ms"])
+                      + timedelta(seconds=segment["start_seconds"])) if captured_at else received_at
         _, created = live_repository.append_caption_revision(
             broadcast_id,
             CaptionRevision(
                 source_segment_id=f"stt-{chunk_number:06d}-{index:04d}",
                 text=segment["text"], speaker_label=speaker, is_final=True,
-                received_at=received_at,
+                received_at=event_time,
                 start_offset_ms=base_offset + int(segment["start_seconds"] * 1000),
                 end_offset_ms=base_offset + int(segment["end_seconds"] * 1000),
                 source_payload={
                     "audio_content_hash": chunk["content_hash"],
                     "chunk_number": chunk_number,
-                    "transcription_provider": "mistral",
+                    "transcription_provider": provider,
                     "transcription_model": model,
                     "speaker_segments": [{
                         "speaker": speaker, "text": segment["text"],
@@ -165,33 +168,145 @@ def persist_transcription(
         )
         inserted += int(created)
     audio_repository.complete(
-        chunk["chunk_id"], provider="mistral", model=model,
+        chunk["chunk_id"], provider=provider, model=model,
         transcript_payload=result.response_payload,
         usage_metadata=result.usage_metadata,
     )
+    if "provider" in result.usage_metadata:
+        return inserted  # Free calls are booked atomically before submission.
     audio_repository.record_usage(
-        provider="mistral", request_id=result.usage_metadata["request_id"],
+        provider=provider, request_id=result.usage_metadata["request_id"],
         model=model, audio_seconds=result.usage_metadata["audio_seconds"],
         cost_usd=result.usage_metadata["cost_usd"],
     )
     return inserted
 
 
+def process_pending(settings: Any, client: FreeTranscriber) -> bool:
+    from ..db.connection import connect
+    from ..db.live_repository import LiveRepository
+
+    def reserve(provider: str, model: str, request_id: str, duration: float) -> bool:
+        with connect(settings.database_url) as connection:
+            return ExecutiveAudioRepository(connection).reserve_free(provider, model, request_id, duration)
+
+    with connect(settings.database_url) as connection:
+        chunk = ExecutiveAudioRepository(connection).claim_pending()
+    if not chunk:
+        return False
+    try:
+        path = Path(chunk["raw_path"])
+        if caption_gaps.silent(path):
+            with connect(settings.database_url) as connection:
+                ExecutiveAudioRepository(connection).complete(
+                    chunk["chunk_id"], provider="local", model="silence-gate",
+                    transcript_payload={}, usage_metadata={"reason": "SILENCE", "cost_usd": 0},
+                )
+            return True
+        result = client.transcribe(path.read_bytes(), chunk["duration_ms"] / 1000, reserve)
+        with connect(settings.database_url) as connection:
+            audio = ExecutiveAudioRepository(connection)
+            if result is None:
+                audio.defer(chunk["chunk_id"])
+                return False
+            inserted = persist_transcription(
+                chunk=chunk, result=result, stream_url=chunk["media_stream_url"],
+                live_repository=LiveRepository(connection), audio_repository=audio,
+                model=result.usage_metadata["model"],
+            )
+        print(json.dumps({"event": "executive.audio.progress",
+                          "broadcast_id": str(chunk["broadcast_id"]),
+                          "provider": result.usage_metadata["provider"],
+                          "transcript_segments": inserted}), flush=True)
+    except Exception as exc:
+        with connect(settings.database_url) as connection:
+            ExecutiveAudioRepository(connection).fail(chunk["chunk_id"], type(exc).__name__)
+        print(json.dumps({"event": "executive.audio.failed", "error": type(exc).__name__}), flush=True)
+    return True
+
+
+def recess_window(connection: Any, broadcast_id: uuid.UUID, start: datetime,
+                  end: datetime, now: datetime, closing: bool) -> str:
+    """Keep transitions and stale signals. Drop only confirmed full recess windows."""
+    row = connection.execute(
+        """SELECT s.observed_at FROM watch_broadcast_signals s
+           JOIN live_broadcasts b ON b.id=s.broadcast_id
+           WHERE b.id=%s AND b.lifecycle_status='LIVE' AND s.state='RECESS'
+             AND b.source_system='assembly.webcast.go.kr'
+             AND b.last_seen_at < %s
+             AND (b.last_official_caption_received_at IS NULL OR b.last_official_caption_received_at < %s)
+             AND EXISTS (SELECT 1 FROM watch_meeting_boundaries m
+                         WHERE m.broadcast_id=b.id AND m.kind='RECESS'
+                           AND m.evidence->>'method'='OFFICIAL_STATUS'
+                           AND m.occurred_at BETWEEN b.last_seen_at AND %s)""",
+        (broadcast_id, start, start, start),
+    ).fetchone()
+    if not row or not timedelta(0) <= now-row[0] <= timedelta(seconds=75):
+        return "KEEP"
+    if row[0] >= end:
+        return "PAUSE"
+    return "WAIT" if not closing and now-end < timedelta(seconds=40) else "KEEP"
+
+
+def queue_gaps(path: Path, claim: dict[str, Any], settings: Any, *, closing: bool) -> int | None:
+    """None keeps the file in the rolling buffer until the trailing gap is decidable."""
+    from ..db.connection import connect
+
+    broadcast_id = claim["broadcast_id"]
+    now = datetime.now(timezone.utc)
+    end = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+    duration = audio_duration_ms(path, fallback_seconds=settings.executive_audio_chunk_seconds)
+    start = end - timedelta(milliseconds=duration)
+    windows = [(start, end)]
+    if claim["institution"] == "LEGISLATURE":
+        with connect(settings.database_url) as connection:
+            from ..db.caption_policy import audio_allowed
+            if not connection.execute(
+                f"SELECT 1 FROM live_broadcasts b WHERE id=%s AND {audio_allowed('b')}",
+                (broadcast_id,),
+            ).fetchone():
+                return 0
+            action = recess_window(connection, broadcast_id, start, end, now, closing)
+            if action == "PAUSE":
+                return 0
+            if action == "WAIT":
+                return None
+            receipts = ExecutiveAudioRepository(connection).official_receipts(
+                broadcast_id, start - caption_gaps.GRACE, now,
+            )
+        if not closing and now - end < caption_gaps.GRACE and (not receipts or receipts[-1] < end):
+            # No need to delay a continuing outage beyond the first 45 seconds.
+            if now - (receipts[-1] if receipts else claim["detected_at"]) < caption_gaps.GRACE:
+                return None
+        windows = caption_gaps.uncovered(start, end, claim["detected_at"], now, receipts, closing=closing)
+    for lo, hi in windows:
+        audio_path = path
+        if (lo, hi) != (start, end):
+            audio_path = path.parent / "missing.mp3"
+            caption_gaps.clip(path, audio_path, (lo - start).total_seconds(), (hi - lo).total_seconds())
+        with connect(settings.database_url) as connection:
+            repo = ExecutiveAudioRepository(connection)
+            store_audio_chunk(
+                broadcast_id=broadcast_id, chunk_number=repo.next_chunk_number(broadcast_id),
+                stream_url=claim["media_stream_url"], audio_path=audio_path, captured_at=hi,
+                duration_ms=max(1, round((hi - lo).total_seconds() * 1000)),
+                raw_dir=settings.raw_data_dir, repository=repo,
+            )
+        if audio_path != path:
+            audio_path.unlink()
+    return len(windows)
+
+
 def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -> dict[str, Any]:
     from ..db.connection import connect
     from ..db.live_repository import LiveRepository
-    from ..db.summary_repository import SummaryRepository
-    from ..services.mistral_transcription import MistralTranscriptionClient
 
     broadcast_id = claim["broadcast_id"]
     stream_url = str(claim["media_stream_url"])
     chunk_seconds = max(20, min(int(settings.executive_audio_chunk_seconds), 180))
-    client = MistralTranscriptionClient(
-        settings.mistral_api_key, model=settings.executive_transcription_model,
-        base_url=settings.mistral_base_url,
-        usd_per_minute=settings.executive_transcription_usd_per_minute,
-    )
-    captured = transcribed = failures = 0
+    if claim["institution"] == "LEGISLATURE":
+        chunk_seconds = min(chunk_seconds, 60)
+    captured = 0
     retry = True
     terminal_failure = False
     segmenter: subprocess.Popen[bytes] | None = None
@@ -206,7 +321,8 @@ def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -
                     stream_url, segment_dir, chunk_seconds=chunk_seconds,
                     start_number=start_number,
                 )
-            stored_paths: set[Path] = set()
+            next_heartbeat = 0.0
+            next_check = 0.0
             live_ended = resume_post_processing
             segmenter_stalled = False
             stalled_after_seconds = max(chunk_seconds * 2 + 30, 150)
@@ -237,10 +353,15 @@ def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -
                             "broadcast_id": str(broadcast_id),
                             "idle_seconds": idle_seconds,
                         }), flush=True)
-                if not live_ended:
+                if not live_ended and time.monotonic() >= next_heartbeat:
+                    next_heartbeat = time.monotonic() + 3
                     with connect(settings.database_url) as connection:
-                        alive = LiveRepository(connection).heartbeat_audio_fallback(
-                            broadcast_id, worker_id, chunk_seconds + 120,
+                        repo = LiveRepository(connection)
+                        if claim["institution"] == "LEGISLATURE":
+                            # Also runs when the monitor temporarily reports no subtitle URL.
+                            repo.mark_official_caption_timeout(broadcast_id)
+                        alive = repo.heartbeat_audio_fallback(
+                            broadcast_id, worker_id, chunk_seconds + 120, stream_url=stream_url,
                         )
                     if not alive:
                         live_ended = True
@@ -254,137 +375,23 @@ def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -
                                 segmenter.wait(timeout=5)
                         running = False
 
-                for local_path in completed_segment_paths(
-                    segment_dir, segmenter_running=running,
-                ):
-                    if local_path in stored_paths or local_path.stat().st_size < 512:
-                        continue
-                    with connect(settings.database_url) as connection:
-                        store_audio_chunk(
-                            broadcast_id=broadcast_id,
-                            chunk_number=segment_number(local_path),
-                            stream_url=stream_url, audio_path=local_path,
-                            captured_at=datetime.now(timezone.utc),
-                            duration_ms=audio_duration_ms(
-                                local_path, fallback_seconds=chunk_seconds,
-                            ),
-                            raw_dir=settings.raw_data_dir,
-                            repository=ExecutiveAudioRepository(connection),
-                        )
-                    stored_paths.add(local_path)
-                    captured += 1
-
-                if segmenter_stalled:
-                    raise RuntimeError("KTV continuous audio segmenter stalled")
-
-                chunk = None
-                if TRANSCRIPTION_SLOT.acquire(blocking=False):
-                    try:
-                        with connect(settings.database_url) as connection:
-                            audio = ExecutiveAudioRepository(connection)
-                            chunk = audio.claim_pending(broadcast_id)
-                            usage_snapshot = (
-                                SummaryRepository(connection).monthly_provider_usage("mistral") if chunk else None
-                            )
-                        result = None
-                        if chunk:
-                            current_cost = mistral_usage_cost_usd(
-                                usage_snapshot or {},
-                                input_usd_per_million=settings.mistral_input_usd_per_million,
-                                output_usd_per_million=settings.mistral_output_usd_per_million,
-                            )
-                            next_cost = (float(chunk["duration_ms"]) / 60000.0) * float(
-                                settings.executive_transcription_usd_per_minute
-                            )
-                            if current_cost + next_cost > float(settings.mistral_monthly_credit_usd):
-                                with connect(settings.database_url) as connection:
-                                    ExecutiveAudioRepository(connection).fail(
-                                        chunk["chunk_id"], "MONTHLY_CREDIT_LIMIT",
-                                    )
-                                failures += 1
-                                chunk = None
-
-                        if chunk:
-                            try:
-                                result = client.transcribe(
-                                    Path(chunk["raw_path"]),
-                                    duration_seconds=float(chunk["duration_ms"]) / 1000.0,
-                                )
-                            except Exception as exc:
-                                with connect(settings.database_url) as connection:
-                                    ExecutiveAudioRepository(connection).fail(
-                                        chunk["chunk_id"], type(exc).__name__,
-                                    )
-                                failures += 1
-
-                        if chunk and result is not None:
-                            with connect(settings.database_url) as connection:
-                                boundary_ms = int(chunk.get(
-                                    "start_offset_ms",
-                                    int(chunk["chunk_number"]) * int(chunk["duration_ms"]),
-                                ))
-                                previous = connection.execute(
-                                    """
-                                    SELECT speaker_label, end_offset_ms
-                                    FROM transcript_segments
-                                    WHERE broadcast_id = %s AND is_final = true
-                                    ORDER BY end_offset_ms DESC NULLS LAST, last_received_at DESC
-                                    LIMIT 1
-                                    """,
-                                    (broadcast_id,),
-                                ).fetchone()
-                                first_start_ms = (
-                                    int(result.segments[0]["start_seconds"] * 1000)
-                                    if result.segments else 999999
-                                )
-                                continuation_speaker = (
-                                    str(previous[0])
-                                    if previous and previous[0] and previous[1] is not None
-                                    and int(previous[1]) >= boundary_ms - 1500
-                                    and first_start_ms <= 1500
-                                    else None
-                                )
-                                transcribed += persist_transcription(
-                                    chunk=chunk, result=result, stream_url=stream_url,
-                                    live_repository=LiveRepository(connection),
-                                    audio_repository=ExecutiveAudioRepository(connection),
-                                    model=settings.executive_transcription_model,
-                                    continuation_speaker=continuation_speaker,
-                                )
-                            print(json.dumps({
-                                "event": "executive.audio.progress",
-                                "broadcast_id": str(broadcast_id),
-                                "captured_chunks": captured,
-                                "transcript_segments": transcribed,
-                                "failures": failures,
-                            }), flush=True)
-
-                    finally:
-                        TRANSCRIPTION_SLOT.release()
+                if not running or time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 3
+                    for path in completed_segment_paths(segment_dir, segmenter_running=running):
+                        if path.stat().st_size < 512:
+                            path.unlink()
+                            continue
+                        queued = queue_gaps(path, claim, settings, closing=not running)
+                        if queued is None:
+                            break
+                        captured += queued
+                        path.unlink()
 
                 if live_ended:
-                    with connect(settings.database_url) as connection:
-                        pending_status = connection.execute(
-                            """
-                            SELECT
-                              COUNT(*) FILTER (
-                                WHERE transcription_status IN ('CAPTURED', 'PROCESSING', 'FAILED')
-                                  AND attempts < 4
-                              ),
-                              COUNT(*) FILTER (WHERE transcription_status <> 'TRANSCRIBED')
-                            FROM executive_audio_chunks
-                            WHERE broadcast_id = %s
-                            """,
-                            (broadcast_id,),
-                        ).fetchone()
-                    if int(pending_status[0]) == 0:
-                        terminal_failure = int(pending_status[1]) > 0
-                        break
-                elif not running:
-                    raise RuntimeError("KTV continuous audio segmenter stopped")
-
-                if not chunk:
-                    time.sleep(0.5)
+                    break
+                if not running:
+                    raise RuntimeError("Audio segmenter stalled" if segmenter_stalled else "Audio segmenter stopped")
+                time.sleep(0.5)
     finally:
         if segmenter is not None and segmenter.poll() is None:
             segmenter.terminate()
@@ -397,14 +404,16 @@ def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -
                 "SELECT lifecycle_status FROM live_broadcasts WHERE id = %s",
                 (broadcast_id,),
             ).fetchone()
+            if lifecycle_row and lifecycle_row[0] == "LIVE":
+                retry = True
             if lifecycle_row and lifecycle_row[0] == "ENDED":
                 unresolved = connection.execute(
                     """
                     SELECT
                       COUNT(*) FILTER (WHERE transcription_status <> 'TRANSCRIBED'),
                       COUNT(*) FILTER (
-                        WHERE transcription_status IN ('CAPTURED', 'PROCESSING', 'FAILED')
-                          AND attempts < 4
+                        WHERE transcription_status IN ('CAPTURED', 'PROCESSING')
+                          OR (transcription_status = 'FAILED' AND attempts < 4)
                       )
                     FROM executive_audio_chunks WHERE broadcast_id = %s
                     """,
@@ -420,7 +429,6 @@ def capture_broadcast(claim: dict[str, Any], *, settings: Any, worker_id: str) -
             )
     return {
         "broadcast_id": str(broadcast_id), "captured": captured,
-        "transcript_segments": transcribed, "failures": failures,
         "retry": retry, "terminal_failure": terminal_failure,
     }
 
@@ -440,8 +448,9 @@ def main() -> None:
     if not 1 <= args.workers <= MAX_AUDIO_WORKERS:
         parser.error("workers must be between 1 and 4")
     settings = get_settings()
-    if not settings.mistral_api_key:
-        raise RuntimeError("MISTRAL_API_KEY is required")
+    client = FreeTranscriber(settings)
+    if not client.providers:
+        print("stt.no_free_provider audio will remain queued", flush=True)
     apply_migrations(settings.database_url)
     worker_id = f"{socket.gethostname()}:{os.getpid()}:executive-audio"
     def run_claim(claim):
@@ -456,9 +465,16 @@ def main() -> None:
         except Exception as exc:
             print(json.dumps({"event": "executive.audio.error", "error": type(exc).__name__}), flush=True)
 
-    with ThreadPoolExecutor(max_workers=args.workers, thread_name_prefix="audio") as pool:
+    # A separate slot keeps API latency and quota waits off the capture threads.
+    with ThreadPoolExecutor(max_workers=args.workers + 1, thread_name_prefix="audio") as pool:
+        consumer = None
         futures = set()
         while True:
+            if consumer is None or consumer.done():
+                if consumer and consumer.exception():
+                    print("stt.consumer.error", type(consumer.exception()).__name__, flush=True)
+                if client.providers:
+                    consumer = pool.submit(process_pending, settings, client)
             futures = {future for future in futures if not future.done()}
             while len(futures) < args.workers:
                 with connect(settings.database_url) as connection:
@@ -469,7 +485,9 @@ def main() -> None:
                     break
                 futures.add(pool.submit(run_claim, claim))
                 if args.once:
-                    return
+                    break
+            if args.once:
+                return
             time.sleep(max(2.0, min(args.interval, 60.0)))
 
 

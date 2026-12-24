@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import create_app
 from app.config import Settings
+from app.daily_access import today_password
 from app.rules import PACK
 from app.rule_editor import parse_markdown,to_markdown
 
@@ -16,13 +17,13 @@ def test_roundtrip_and_missing_duplicate_rule_rejected():
 
 
 def test_admin_only_conflict_history_and_run_snapshots(tmp_path):
-    settings=Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'admin','REVIEWER_PASSWORD':'review','COOKIE_SECURE':'false'})
+    settings=Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret','COOKIE_SECURE':'false'})
     with TestClient(create_app(settings)) as c:
         assert c.get('/api/admin/rules').status_code==401
-        c.post('/api/login',json={'role':'reviewer','password':'review'})
+        c.post('/api/login',json={'role':'reviewer','password':today_password(c.app.state.settings,'reviewer')})
         assert c.get('/api/admin/rules').status_code==403
         assert c.put('/api/admin/rules',json={'markdown':'test','base_version':'x'}).status_code==403
-        c.post('/api/login',json={'role':'admin','password':'admin'})
+        c.post('/api/login',json={'role':'admin','password':today_password(c.app.state.settings,'admin')})
         initial=c.get('/api/admin/rules').json();old=initial['pack']['steps'][0]['objective']
         job=c.post('/api/demo').json();path='/api/jobs/'+job['id']
         c.post(path+'/runs',json={'mode':'mock'})
@@ -63,8 +64,8 @@ def test_admin_only_conflict_history_and_run_snapshots(tmp_path):
 
 
 def test_authoring_guide_and_rejected_freeform_leave_rules_unchanged(tmp_path):
-    with TestClient(create_app(Settings({'DATA_DIR':str(tmp_path),'ADMIN_PASSWORD':'admin'}))) as c:
-        c.post('/api/login',json={'role':'admin','password':'admin'})
+    with TestClient(create_app(Settings({'DATA_DIR':str(tmp_path),'SESSION_SECRET':'test-secret'}))) as c:
+        c.post('/api/login',json={'role':'admin','password':today_password(c.app.state.settings,'admin')})
         initial=c.get('/api/admin/rules').json()
         assert '### H-01-a' in initial['authoring_guide'] and '156' in initial['authoring_guide']
         bad=c.post('/api/admin/rules/validate',json={'markdown':'# 규칙집 v2.0\n#### H-01 | 역사\n`H-01-a`를 검사한다.','base_version':initial['version']})

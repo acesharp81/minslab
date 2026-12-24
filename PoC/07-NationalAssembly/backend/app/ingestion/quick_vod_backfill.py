@@ -19,7 +19,8 @@ from ..adapters.national_assembly.base import SourcePayload
 from ..db.executive_audio_repository import ExecutiveAudioRepository
 from ..db.live_repository import CaptionRevision
 from ..db.schedule_repository import SourceVersionInput
-from ..services.mistral_budget import mistral_usage_cost_usd
+from ..services import caption_gaps
+from ..services.free_transcription import FreeTranscriber, Result
 from ..storage.raw_store import RawStore
 
 
@@ -173,19 +174,19 @@ def persist_backfill_transcription(
             CaptionRevision(
                 source_segment_id=f"qvod-backfill-{source_key}-{index:05d}",
                 text=str(segment["text"]),
-                speaker_label=f"qvod:{segment['speaker']}",
+                speaker_label=f"qvod:{segment['speaker']}" if segment["speaker"] else None,
                 is_final=True,
                 received_at=playlist_start_at + timedelta(seconds=end_seconds),
                 start_offset_ms=int(start_seconds * 1000),
                 end_offset_ms=int(end_seconds * 1000),
                 source_payload={
                     "audio_content_hash": getattr(audio_artifact, "content_hash"),
-                    "transcription_provider": "mistral",
-                    "transcription_model": model,
+                    "transcription_provider": segment.get("provider", "mistral"),
+                    "transcription_model": segment.get("model", model),
                     "transcription_source": "QUICK_VOD_BACKFILL",
                     "playlist_start_at": playlist_start_at.isoformat(),
                     "speaker_segments": [{
-                        "speaker": f"qvod:{segment['speaker']}",
+                        "speaker": f"qvod:{segment['speaker']}" if segment["speaker"] else None,
                         "text": str(segment["text"]),
                     }],
                 },
@@ -208,8 +209,6 @@ def main() -> None:
     from ..db.connection import connect
     from ..db.live_repository import LiveRepository
     from ..db.migrate import apply_migrations
-    from ..db.summary_repository import SummaryRepository
-    from ..services.mistral_transcription import MistralTranscriptionClient
 
     parser = argparse.ArgumentParser(description="Backfill a missed Assembly LIVE interval from official Quick VOD")
     parser.add_argument("--broadcast-id", required=True)
@@ -219,8 +218,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     settings = get_settings()
-    if not settings.mistral_api_key and not args.dry_run:
-        raise RuntimeError("MISTRAL_API_KEY is required")
+    client = FreeTranscriber(settings)
+    if not client.providers and not args.dry_run:
+        raise RuntimeError("No free STT provider enabled")
     broadcast_id = uuid.UUID(args.broadcast_id)
     playlist_start_at = datetime.fromisoformat(args.playlist_start_at)
     if playlist_start_at.tzinfo is None:
@@ -259,7 +259,7 @@ def main() -> None:
     segment_count, duration_seconds = recoverable_duration(segments, cutoff_seconds)
     if segment_count == 0:
         raise ValueError("Quick VOD has no complete segment before the STT boundary")
-    estimate = round(duration_seconds / 60 * settings.executive_transcription_usd_per_minute, 8)
+    estimate = 0
     plan = {
         "event": "quick_vod_backfill.plan",
         "broadcast_id": str(broadcast_id),
@@ -272,15 +272,9 @@ def main() -> None:
     if args.dry_run:
         return
 
-    with connect(settings.database_url) as connection:
-        provider_usage = SummaryRepository(connection).monthly_provider_usage("mistral")
-    current_cost = mistral_usage_cost_usd(
-        provider_usage,
-        input_usd_per_million=settings.mistral_input_usd_per_million,
-        output_usd_per_million=settings.mistral_output_usd_per_million,
-    )
-    if current_cost + estimate > settings.mistral_monthly_credit_usd:
-        raise RuntimeError("Mistral monthly credit limit would be exceeded")
+    def reserve(provider: str, model: str, request_id: str, duration: float) -> bool:
+        with connect(settings.database_url) as connection:
+            return ExecutiveAudioRepository(connection).reserve_free(provider, model, request_id, duration)
 
     with tempfile.TemporaryDirectory(prefix="assembly-qvod-backfill-") as temporary:
         audio_path = Path(temporary) / "quick-vod-backfill.mp3"
@@ -296,14 +290,26 @@ def main() -> None:
         audio_artifact = RawStore(settings.raw_data_dir).save(
             audio_payload, parser_version=PARSER_VERSION,
         )
-        client = MistralTranscriptionClient(
-            settings.mistral_api_key,
-            model=settings.executive_transcription_model,
-            base_url=settings.mistral_base_url,
-            usd_per_minute=settings.executive_transcription_usd_per_minute,
-            timeout_seconds=900,
-        )
-        result = client.transcribe(audio_artifact.content_path, duration_seconds=duration_seconds)
+        # Manual VOD jobs also stay within the same shared free allowance.
+        responses, turns = [], []
+        for offset in range(0, int(duration_seconds + 0.999), 120):
+            length = min(120, duration_seconds - offset)
+            part = audio_path.parent / "window.mp3"
+            caption_gaps.clip(audio_path, part, offset, length)
+            if caption_gaps.silent(part):
+                continue
+            answer = client.transcribe(part.read_bytes(), length, reserve)
+            if answer is None:
+                raise RuntimeError("Free STT unavailable, no paid fallback")
+            responses.append({"offset": offset, "usage": answer.usage_metadata,
+                              "response": answer.response_payload})
+            for seg in answer.segments:
+                turns.append({**seg, "start_seconds": seg["start_seconds"] + offset,
+                              "end_seconds": seg["end_seconds"] + offset,
+                              "speaker": f"{offset}:{seg['speaker']}" if seg["speaker"] else "",
+                              "provider": answer.usage_metadata["provider"],
+                              "model": answer.usage_metadata["model"]})
+        result = Result(turns, {"chunks": responses}, {"cost_usd": 0})
         response_payload = SourcePayload(
             source_key="assembly_quick_vod_transcription",
             content=json.dumps(result.response_payload, ensure_ascii=False, sort_keys=True).encode("utf-8"),
@@ -317,14 +323,6 @@ def main() -> None:
         )
 
     with connect(settings.database_url) as connection:
-        ExecutiveAudioRepository(connection).record_usage(
-            provider="mistral",
-            request_id=result.usage_metadata["request_id"],
-            model=settings.executive_transcription_model,
-            audio_seconds=result.usage_metadata["audio_seconds"],
-            cost_usd=result.usage_metadata["cost_usd"],
-        )
-    with connect(settings.database_url) as connection:
         inserted = persist_backfill_transcription(
             broadcast_id=broadcast_id,
             playlist_url=args.playlist_url,
@@ -333,14 +331,14 @@ def main() -> None:
             audio_artifact=audio_artifact,
             response_artifact=response_artifact,
             result=result,
-            model=settings.executive_transcription_model,
+            model="free-stt",
             live_repository=LiveRepository(connection),
         )
     completed = {
         **plan,
         "event": "quick_vod_backfill.completed",
         "inserted_segments": inserted,
-        "request_count": 1,
+        "request_count": len(responses),
         "actual_cost_usd": result.usage_metadata["cost_usd"],
     }
     write_manifest(

@@ -1,7 +1,7 @@
 (() => {
   const TOKEN_KEY = "poc07.watch.token.v1";
   const RULES_KEY = "poc07.watch.rules.v1";
-  const ADMIN_SESSION_KEY = "poc07.watch.admin.session.v1";
+  window.sessionStorage.removeItem("poc07.watch.admin.session.v1");
   const NOTIFICATION_LIMIT = 12;
   const TEST_PRESENTATION_RETENTION_MS = 60 * 1000;
   const state = {
@@ -19,7 +19,6 @@
     currentRuleReport: null,
     reportTimer: null,
     adminAuthenticated: false,
-    siteAdminAuthenticated: false,
     kakao: { configured: false, connected: false, status: "NOT_CONNECTED" },
   };
 
@@ -615,15 +614,12 @@
   }
 
   async function adminFetch(path, options = {}) {
-    const token = element("#watchAdminToken")?.value.trim() || window.sessionStorage.getItem(ADMIN_SESSION_KEY) || "";
-    if (token) window.sessionStorage.setItem(ADMIN_SESSION_KEY, token);
     const headers = new Headers(options.headers || {});
-    if (token) headers.set("X-Watch-Admin-Token", token);
     if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(path, { ...options, headers, cache: "no-store", credentials: "same-origin" });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      if (response.status === 401) setAdminSession(false, Boolean(token));
+      if (response.status === 401) setAdminSession(false);
       throw new Error(payload.detail || "운영 요청을 처리할 수 없습니다.");
     }
     const payload = await response.json();
@@ -631,17 +627,12 @@
     return payload;
   }
 
-  function setAdminSession(authenticated, clearToken = false) {
+  function setAdminSession(authenticated) {
     state.adminAuthenticated = Boolean(authenticated);
     const control = element("#watchTestControl");
-    const logout = element("#watchAdminLogout");
     if (control) control.hidden = !state.adminAuthenticated;
-    if (logout) logout.hidden = !state.adminAuthenticated || state.siteAdminAuthenticated;
-    if (clearToken) {
-      window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
-      const input = element("#watchAdminToken");
-      if (input) input.value = "";
-    }
+    const panel = element("#watchOperatorPanel");
+    if (panel) panel.hidden = !state.adminAuthenticated;
     if (!state.adminAuthenticated) {
       window.clearTimeout(state.testTimer);
       state.testTimer = null;
@@ -664,26 +655,12 @@
       const siteSession = await fetch("/api/admin/session", {
         cache: "no-store", credentials: "same-origin",
       });
-      state.siteAdminAuthenticated = siteSession.ok;
-    } catch (_) {
-      state.siteAdminAuthenticated = false;
-    }
-    if (!state.siteAdminAuthenticated && !window.sessionStorage.getItem(ADMIN_SESSION_KEY)) {
-      setAdminSession(false);
-      return;
-    }
-    try {
+      if (!siteSession.ok) return setAdminSession(false);
       await adminFetch("api/watch/admin/session");
       await restoreLatestTest();
     } catch (_) {
-      setAdminSession(false, true);
+      setAdminSession(false);
     }
-  }
-
-  function logoutAdminSession() {
-    state.siteAdminAuthenticated = false;
-    setAdminSession(false, true);
-    element("#watchAdminMessage").textContent = "운영자 세션을 종료했습니다. 테스트 방송 도구를 숨겼습니다.";
   }
 
   function renderAdminReviews(payload) {
@@ -1059,7 +1036,6 @@
   element("#watchRuleReportPrint")?.addEventListener("click", printRuleReport);
   element("#watchAdminLoad")?.addEventListener("click", loadAdminReviews);
   element("#watchAdminAudit")?.addEventListener("click", runAdminAudit);
-  element("#watchAdminLogout")?.addEventListener("click", logoutAdminSession);
   if (!embedded) window.addEventListener("keydown", (event) => { if (event.key === "Escape" && !panel.hidden) closePanel(); });
 
   ensureToken()

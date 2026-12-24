@@ -243,13 +243,19 @@ def main() -> None:
     settings = get_settings()
     logging.basicConfig(level=settings.national_assembly_log_level)
     apply_migrations(settings.database_url)
+    next_official_check = 0.0
     while True:
         try:
-            official_result = run_official_change_once(settings.database_url)
+            # Keep the user-requested queue responsive. Only throttle idle background scans.
+            official_result = {"status": "IDLE"}
+            if time.monotonic() >= next_official_check:
+                official_result = run_official_change_once(settings.database_url)
+                if official_result.get("status") in {"IDLE", "DISABLED"}:
+                    next_official_check = time.monotonic() + 30
             result = run_once(settings.database_url)
-            LOGGER.info(
-                "report worker: official=%s topic=%s", official_result, result,
-            )
+            if any(row.get("status") not in {"IDLE", "DISABLED"} for row in (result, official_result)):
+                LOGGER.info("report worker: official=%s topic=%s",
+                            official_result.get("status"), result.get("status"))
         except Exception as exc:
             LOGGER.exception("topic report worker failed: %s", type(exc).__name__)
         if args.once:

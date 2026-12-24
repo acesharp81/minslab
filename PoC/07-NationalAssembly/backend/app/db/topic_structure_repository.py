@@ -247,6 +247,34 @@ class TopicStructureRepository:
             "updated_at=now() WHERE id=%s AND original_source_snapshot IS NULL", (Jsonb(snapshot), structure_id),
         )
 
+    def review_history(
+        self, structure_id: Any, profiles: list[str], *, ontology_start: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Only the admission scan uses this subset. Processing still reads full history."""
+        today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        # A successful structural review remains authoritative across days.
+        # Ontology admission only counts failed attempts for the current UTC day.
+        if ontology_start is None:
+            predicate = "(status='READY' OR created_at IS NULL OR created_at >= %s)"
+            args = (structure_id, today, profiles)
+        else:
+            predicate = "status='FAILED' AND batch_index >= %s AND (created_at IS NULL OR created_at >= %s)"
+            args = (structure_id, ontology_start, today, profiles)
+        # The batches view joins to the shared request archive. Restrict the
+        # structure first so a hash join cannot unpack every archived JSON
+        # request for each report when evaluating the profile filter.
+        rows = self.connection.execute(
+            f"""WITH scoped AS MATERIALIZED (
+                    SELECT batch_index, attempt, status, error_code, request_snapshot, created_at
+                    FROM meeting_topic_structure_batches WHERE structure_id=%s AND {predicate}
+                )
+                SELECT * FROM scoped WHERE request_snapshot->>'profile'=ANY(%s::text[])
+                ORDER BY batch_index, attempt""",
+            args,
+        ).fetchall()
+        keys = ('index', 'attempt', 'status', 'error', 'request', 'created_at')
+        return [dict(zip(keys, row, strict=True)) for row in rows]
+
     def batches(self, structure_id: Any) -> list[dict[str, Any]]:
         rows = self.connection.execute(
             "SELECT batch_index,attempt,status,response,error_code,request_snapshot,created_at,usage_metadata FROM "

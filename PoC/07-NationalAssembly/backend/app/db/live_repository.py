@@ -10,6 +10,7 @@ from typing import Any
 
 from ..domain.scope import NATIONAL_ASSEMBLY_BODIES, TARGET_COMMITTEES
 from ..domain.assembly_expansion import meeting_ids, meeting_metadata
+from .caption_policy import audio_allowed, transcript_source
 from .schedule_repository import SourceVersionInput
 
 
@@ -69,26 +70,34 @@ class LiveRepository:
                 committee_name = EXCLUDED.committee_name,
                 title = EXCLUDED.title,
                 lifecycle_status = 'LIVE',
-                caption_source_status = EXCLUDED.caption_source_status,
+                caption_source_status = CASE WHEN live_broadcasts.caption_websocket_url IS NOT NULL
+                    THEN 'READY_TO_CAPTURE' ELSE EXCLUDED.caption_source_status END,
                 last_seen_at = EXCLUDED.last_seen_at,
                 ended_at = NULL,
                 latest_source_document_version_id = EXCLUDED.latest_source_document_version_id,
-                caption_websocket_url = EXCLUDED.caption_websocket_url,
+                caption_websocket_url = COALESCE(EXCLUDED.caption_websocket_url, live_broadcasts.caption_websocket_url),
                 capture_status = CASE
                     WHEN live_broadcasts.capture_status = 'CAPTURING' THEN 'CAPTURING'
+                    WHEN live_broadcasts.caption_websocket_url IS NOT NULL THEN 'READY'
                     ELSE EXCLUDED.capture_status
                 END,
                 thumbnail_url = COALESCE(EXCLUDED.thumbnail_url, live_broadcasts.thumbnail_url),
                 media_stream_url = COALESCE(EXCLUDED.media_stream_url, live_broadcasts.media_stream_url),
                 active_transcript_source = CASE
+                    WHEN EXCLUDED.caption_websocket_url IS NOT NULL
+                         AND live_broadcasts.active_transcript_source = 'AI_STT' THEN 'OFFICIAL_CAPTION'
                     WHEN live_broadcasts.active_transcript_source = 'NONE'
                     THEN EXCLUDED.active_transcript_source
                     ELSE live_broadcasts.active_transcript_source END,
                 official_caption_state = CASE
+                    WHEN EXCLUDED.caption_websocket_url IS NOT NULL
+                         AND live_broadcasts.active_transcript_source = 'AI_STT' THEN 'ACTIVE'
                     WHEN live_broadcasts.active_transcript_source = 'NONE'
                     THEN EXCLUDED.official_caption_state
                     ELSE live_broadcasts.official_caption_state END,
                 stt_fallback_status = CASE
+                    WHEN EXCLUDED.caption_websocket_url IS NOT NULL
+                         AND live_broadcasts.active_transcript_source = 'AI_STT' THEN 'IDLE'
                     WHEN live_broadcasts.active_transcript_source = 'NONE'
                     THEN EXCLUDED.stt_fallback_status
                     ELSE live_broadcasts.stt_fallback_status END,
@@ -333,28 +342,33 @@ class LiveRepository:
         self, worker_id: str, lease_seconds: int = 180,
     ) -> dict[str, Any] | None:
         row = self.connection.execute(
-            """
+            f"""
             WITH candidate AS (
                 SELECT id FROM live_broadcasts
                 WHERE media_stream_url IS NOT NULL
                   AND (
                     (institution = 'EXECUTIVE' AND (
                         (lifecycle_status = 'LIVE' AND capture_status IN ('AUDIO_READY','RETRY_WAIT','CAPTURING'))
-                        OR (lifecycle_status = 'ENDED' AND capture_status = 'POST_PROCESSING')
+                        OR (lifecycle_status = 'ENDED' AND capture_status = 'POST_PROCESSING'
+                            AND NOT EXISTS (
+                                SELECT 1 FROM executive_audio_chunks a WHERE a.broadcast_id = live_broadcasts.id
+                                AND (a.transcription_status IN ('CAPTURED','PROCESSING')
+                                     OR (a.transcription_status = 'FAILED' AND a.attempts < 4))
+                            ))
                     ))
                     OR
                     (institution = 'LEGISLATURE' AND lifecycle_status = 'LIVE'
-                     AND active_transcript_source = 'AI_STT'
-                     AND stt_fallback_status IN ('AUDIO_READY','RETRY_WAIT','CAPTURING'))
+                     AND {audio_allowed('live_broadcasts')})
                   )
                   AND (stt_capture_lease_expires_at IS NULL OR stt_capture_lease_expires_at < now())
                   AND (source_system <> 'assembly.webcast.go.kr'
                        OR committee_name = ANY(%s) OR external_id = ANY(%s))
-                ORDER BY (institution = 'LEGISLATURE') DESC, detected_at
+                ORDER BY (active_transcript_source = 'AI_STT') DESC, detected_at
                 FOR NO KEY UPDATE SKIP LOCKED LIMIT 1
             )
             UPDATE live_broadcasts broadcast
-            SET stt_fallback_status = 'CAPTURING',
+            SET stt_fallback_status = CASE WHEN broadcast.active_transcript_source = 'OFFICIAL_CAPTION'
+                                           THEN 'IDLE' ELSE 'CAPTURING' END,
                 stt_capture_lease_owner = %s,
                 stt_capture_lease_expires_at = now() + (%s * interval '1 second'),
                 capture_status = CASE
@@ -365,7 +379,7 @@ class LiveRepository:
             FROM candidate WHERE broadcast.id = candidate.id
             RETURNING broadcast.id, broadcast.external_id,
                       broadcast.media_stream_url, broadcast.lifecycle_status,
-                      broadcast.institution
+                      broadcast.institution, broadcast.detected_at
             """,
             ([*TARGET_COMMITTEES, *NATIONAL_ASSEMBLY_BODIES], meeting_ids(capture=True),
              worker_id, lease_seconds),
@@ -373,27 +387,30 @@ class LiveRepository:
         if not row:
             return None
         return dict(zip(
-            ("broadcast_id", "external_id", "media_stream_url", "lifecycle_status", "institution"),
+            ("broadcast_id", "external_id", "media_stream_url", "lifecycle_status", "institution", "detected_at"),
             row, strict=True,
         ))
 
     def heartbeat_audio_fallback(
         self, broadcast_id: uuid.UUID, worker_id: str, lease_seconds: int = 180,
+        *, stream_url: str | None = None,
     ) -> bool:
         row = self.connection.execute(
-            """
+            f"""
             UPDATE live_broadcasts
             SET stt_capture_lease_expires_at = now() + (%s * interval '1 second'),
+                stt_fallback_status = CASE WHEN active_transcript_source = 'OFFICIAL_CAPTION'
+                                           THEN 'IDLE' ELSE 'CAPTURING' END,
                 updated_at = now()
             WHERE id = %s AND lifecycle_status = 'LIVE'
-              AND stt_fallback_status = 'CAPTURING'
               AND stt_capture_lease_owner = %s
-              AND (institution = 'EXECUTIVE' OR active_transcript_source = 'AI_STT')
+              AND {audio_allowed('live_broadcasts')}
+              AND media_stream_url = COALESCE(%s, media_stream_url)
               AND (source_system <> 'assembly.webcast.go.kr'
                    OR committee_name = ANY(%s) OR external_id = ANY(%s))
             RETURNING id
             """,
-            (lease_seconds, broadcast_id, worker_id,
+            (lease_seconds, broadcast_id, worker_id, stream_url,
              [*TARGET_COMMITTEES, *NATIONAL_ASSEMBLY_BODIES], meeting_ids(capture=True)),
         ).fetchone()
         return row is not None
@@ -429,70 +446,49 @@ class LiveRepository:
     def mark_official_caption_timeout(
         self, broadcast_id: uuid.UUID, silence_seconds: int = 45,
     ) -> bool:
+        # A supported caption socket can be quiet during a vote or protest.
+        # Signal degraded reception and reconnect without enabling transcription.
         row = self.connection.execute(
             """
             UPDATE live_broadcasts
             SET official_caption_state = 'DEGRADED',
                 official_caption_failure_started_at = COALESCE(official_caption_failure_started_at, now()),
                 official_caption_recovery_started_at = NULL,
-                active_transcript_source = 'AI_STT',
-                stt_fallback_status = CASE WHEN stt_fallback_status IN ('IDLE','COMPLETED')
-                                           THEN 'AUDIO_READY' ELSE stt_fallback_status END,
-                stt_fallback_started_at = COALESCE(stt_fallback_started_at, now()),
+                active_transcript_source = 'OFFICIAL_CAPTION',
+                stt_fallback_status = 'IDLE', stt_fallback_started_at = NULL,
                 updated_at = now()
-            WHERE id = %s AND institution = 'LEGISLATURE'
-              AND lifecycle_status = 'LIVE' AND media_stream_url IS NOT NULL
+            WHERE id = %s AND institution = 'LEGISLATURE' AND lifecycle_status = 'LIVE'
+              AND (caption_websocket_url IS NOT NULL OR last_official_caption_received_at IS NOT NULL)
               AND official_caption_state IN ('ACTIVE','RECOVERING')
               AND COALESCE(last_official_caption_received_at, detected_at)
-                    < now() - (%s * interval '1 second')
+                    <= now() - (%s * interval '1 second')
             RETURNING id
             """,
             (broadcast_id, max(30, int(silence_seconds))),
         ).fetchone()
-        if row:
-            self.connection.execute(
-                "INSERT INTO transcript_source_sessions(id,broadcast_id,source_type,transition,reason) "
-                "VALUES(%s,%s,'AI_STT','START','OFFICIAL_CAPTION_TIMEOUT')",
-                (uuid.uuid4(), broadcast_id),
-            )
         return row is not None
 
     def mark_official_caption_received(
-        self, broadcast_id: uuid.UUID, stable_seconds: int = 90,
+        self, broadcast_id: uuid.UUID, stable_seconds: int = 12,
     ) -> str:
-        # STT receipts must never keep the official feed alive. A gap in the
-        # official feed restarts its stability window even after reconnect.
+        # Even a single real caption establishes support for this broadcast.
         row = self.connection.execute(
             """
             WITH previous AS (
-                SELECT id, active_transcript_source AS old_source,
-                       (last_official_caption_received_at >= now() - interval '45 seconds') AS continuous,
-                       (official_caption_recovery_started_at < now() - (%s * interval '1 second')) AS stable
-                FROM live_broadcasts WHERE id = %s FOR NO KEY UPDATE
-            ), changed AS (
-                UPDATE live_broadcasts b
-                SET last_official_caption_received_at = now(),
-                    official_caption_state = CASE
-                        WHEN p.old_source = 'AI_STT' AND NOT COALESCE(p.continuous AND p.stable, false)
-                        THEN 'RECOVERING' ELSE 'ACTIVE' END,
-                    official_caption_recovery_started_at = CASE
-                        WHEN p.old_source <> 'AI_STT' OR (p.continuous AND p.stable) THEN NULL
-                        WHEN p.continuous THEN COALESCE(b.official_caption_recovery_started_at, now())
-                        ELSE now() END,
-                    active_transcript_source = CASE
-                        WHEN p.old_source = 'AI_STT' AND p.continuous AND p.stable
-                        THEN 'OFFICIAL_CAPTION' ELSE b.active_transcript_source END,
-                    stt_fallback_status = CASE
-                        WHEN p.old_source = 'AI_STT' AND p.continuous AND p.stable
-                        THEN 'STOP_REQUESTED' ELSE b.stt_fallback_status END,
-                    updated_at = now()
-                FROM previous p WHERE b.id = p.id
-                RETURNING b.official_caption_state, b.active_transcript_source, p.old_source
-            ) SELECT * FROM changed
-            """,
-            (max(0, stable_seconds), broadcast_id),
+                SELECT id, active_transcript_source FROM live_broadcasts
+                WHERE id = %s FOR NO KEY UPDATE
+            )
+            UPDATE live_broadcasts b SET last_official_caption_received_at = now(),
+                official_caption_state = 'ACTIVE', active_transcript_source = 'OFFICIAL_CAPTION',
+                official_caption_recovery_started_at = NULL, official_caption_failure_started_at = NULL,
+                stt_fallback_status = CASE WHEN b.stt_fallback_status = 'CAPTURING'
+                                           THEN 'STOP_REQUESTED' ELSE 'IDLE' END,
+                stt_fallback_started_at = NULL, updated_at = now()
+            FROM previous p WHERE b.id=p.id
+            RETURNING b.official_caption_state, p.active_transcript_source
+            """, (broadcast_id,),
         ).fetchone()
-        if row and row[2] == "AI_STT" and row[1] == "OFFICIAL_CAPTION":
+        if row and row[1] == "AI_STT":
             self.connection.execute(
                 "INSERT INTO transcript_source_sessions(id,broadcast_id,source_type,transition,reason) "
                 "VALUES(%s,%s,'AI_STT','STOP','OFFICIAL_CAPTION_RECOVERED')",
@@ -670,7 +666,7 @@ class LiveRepository:
             """,
             (revision.received_at, inserted_cursor, broadcast_id),
         )
-        if revision.source.source_type == "assembly_caption_message":
+        if inserted and revision.text.strip() and revision.source.source_type == "assembly_caption_message":
             self.mark_official_caption_received(broadcast_id)
         return segment_id, inserted is not None
 
@@ -1586,28 +1582,30 @@ class LiveRepository:
         if not broadcast_ids:
             return {"broadcasts": [], "segments": [], "cursor": 0}
 
+        # A revision and its broadcast cursor are committed in the same transaction.
         cursor = self.connection.execute(
-            """
-            SELECT COALESCE(MAX(revision.event_cursor), 0)
-            FROM transcript_segment_revisions revision
-            JOIN transcript_segments segment ON segment.id = revision.segment_id
-            WHERE segment.broadcast_id = ANY(%s)
-            """,
+            "SELECT COALESCE(MAX(source_last_event_cursor), 0) FROM live_broadcasts WHERE id = ANY(%s)",
             (broadcast_ids,),
         ).fetchone()[0]
+        # Only the selected version's text and metadata enter the outer result.
         rows = self.connection.execute(
-            """
-            SELECT DISTINCT ON (segment.id)
-                   segment.id, revision.id, segment.broadcast_id, segment.source_segment_id,
+            f"""
+            SELECT segment.id, revision.id, segment.broadcast_id, segment.source_segment_id,
                    revision.event_cursor, revision.text, revision.speaker_label,
                    revision.is_final, revision.received_at, revision.content_hash,
                    revision.source_payload
             FROM transcript_segments segment
-            JOIN transcript_segment_revisions revision ON revision.segment_id = segment.id
-            WHERE segment.broadcast_id = ANY(%s) AND revision.event_cursor <= %s
-            ORDER BY segment.id, revision.event_cursor DESC
+            JOIN live_broadcasts b ON b.id=segment.broadcast_id
+            JOIN LATERAL (
+                SELECT r.* FROM transcript_segment_revisions r
+                WHERE r.segment_id=segment.id AND r.event_cursor <= %s
+                ORDER BY r.event_cursor DESC LIMIT 1
+            ) revision ON true
+            WHERE segment.broadcast_id = ANY(%s)
+              AND {transcript_source('b', 'segment')}
+            ORDER BY segment.id
             """,
-            (broadcast_ids, cursor),
+            (cursor, broadcast_ids),
         ).fetchall()
         segment_columns = (
             "segment_id",
@@ -1671,6 +1669,7 @@ class LiveRepository:
             JOIN transcript_segments segment ON segment.id = revision.segment_id
             JOIN live_broadcasts broadcast ON broadcast.id = segment.broadcast_id
             WHERE revision.event_cursor > %s
+              AND {transcript_source('broadcast', 'segment')}
               AND broadcast.lifecycle_status = 'LIVE'
               AND broadcast.source_system NOT IN (
                 'poc07.demo', 'poc07.test', 'poc07.replay.local', 'poc07.replay.kakao'

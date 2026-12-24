@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry pending PoC7 local archive after broadcasts and outside backup hours
+
+[Timer]
+OnCalendar=*-*-* 00,01,06..23:08,38:00 Asia/Seoul
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

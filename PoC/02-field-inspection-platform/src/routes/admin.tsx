@@ -17,6 +17,18 @@ export const Route = createFileRoute("/admin")({ component: Admin });
 
 function Admin() {
   const [tab, setTab] = useState<"tasks" | "assets">("tasks");
+  const [admin, setAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    const check = () => fetch("/api/admin/session", {cache:"no-store"})
+      .then(async r => setAdmin(r.ok && (await r.json()).authenticated === true))
+      .catch(() => setAdmin(false));
+    void check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, []);
+  if (!admin) return <Shell><div className="admin-notice">
+    {admin === null ? "관리자 권한 확인 중…" : <a href={"/admin?next=" + encodeURIComponent(location.pathname + location.search + location.hash)} target="_top">홈페이지 관리자로 로그인하기 ↗</a>}
+  </div></Shell>;
   return (
     <Shell>
       <div className="app-page-heading">
@@ -35,7 +47,7 @@ function Admin() {
         <TabBtn active={tab === "assets"} onClick={() => setTab("assets")} icon={<MapPin className="size-4" />}>물건</TabBtn>
       </div>
 
-      <div className="admin-notice"><ShieldCheck className="size-4" /><span><b>공개 PoC 운영 중</b> · 현재 모든 방문자가 관리자 기능을 사용할 수 있습니다. 실제 개인정보나 민감한 시설정보를 입력하지 마세요.</span></div>
+      <div className="admin-notice"><ShieldCheck className="size-4" /><span><b>홈페이지 관리자</b> · 점검 업무와 물건을 관리합니다. 실제 개인정보나 민감한 시설정보를 입력하지 마세요.</span></div>
 
       {tab === "tasks" ? <TaskAdmin /> : <AssetAdmin />}
     </Shell>
@@ -142,7 +154,7 @@ function TaskEditorDialog({ initial, onClose }: { initial: Task | null; onClose:
     return next;
   });
 
-  const submit = () => {
+  const submit = async () => {
     if (!taskName.trim()) return;
     const cleaned = customFields
       .map((f) => ({ ...f, name: f.name.trim() }))
@@ -152,9 +164,8 @@ function TaskEditorDialog({ initial, onClose }: { initial: Task | null; onClose:
       purpose, content, department, manager,
       customFields: cleaned,
     };
-    if (initial) store.updateTask(initial.taskId, payload);
-    else store.addTask(payload);
-    onClose();
+    const saved = await (initial ? store.updateTask(initial.taskId, payload) : store.addTask(payload));
+    if (saved) onClose();
   };
 
   return (

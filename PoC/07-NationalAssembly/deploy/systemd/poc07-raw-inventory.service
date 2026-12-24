@@ -1,0 +1,17 @@
+[Unit]
+Description=Local daily inventory of PoC7 raw files
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/apps/myservice/PoC/07-NationalAssembly
+ExecStart=/usr/bin/python3 -B scripts/raw_inventory.py
+Nice=19
+IOSchedulingClass=idle
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/home/ubuntu/apps/myservice/PoC/07-NationalAssembly/data/processed
+NoNewPrivileges=yes
+PrivateTmp=yes
+TimeoutStartSec=15min
+SuccessExitStatus=75

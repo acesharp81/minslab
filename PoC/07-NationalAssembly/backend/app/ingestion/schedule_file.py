@@ -12,6 +12,7 @@ from ..config import PROJECT_DIR, get_settings
 from ..db.connection import connect
 from ..db.schedule_repository import ScheduleRepository, SourceVersionInput
 from ..domain.schedule import normalize_schedule
+from ..storage.raw_store import RawStore
 
 
 def latest_manifest(raw_root: Path) -> Path:
@@ -27,7 +28,7 @@ def ingest_manifest(manifest_path: Path, database_url: str) -> dict[str, object]
     content_hash = str(manifest["content_hash"])
     detected_format = str(manifest["detected_format"])
     content_path = manifest_path.with_name(f"{content_hash}.{detected_format}")
-    content = content_path.read_bytes()
+    content = RawStore.read_bytes(content_path)
     if hashlib.sha256(content).hexdigest() != content_hash:
         raise ValueError(f"raw content hash mismatch: {content_path}")
 

@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from poc10_pause import home_paused, paused_asset
+
 logger = logging.getLogger(__name__)
 
 PREFIX = "/poc/home"
@@ -45,7 +47,23 @@ async def proxy_home(scope, receive, send, upstream, is_admin=False):
         await send({"type": "http.response.start", "status": status, "headers": headers})
         await send({"type": "http.response.body", "body": b"" if method == "HEAD" else data})
 
-    admin_write = method == "POST" and (path in {PREFIX + "/api/admin/policy-information", PREFIX + "/api/admin/refresh", PREFIX + "/api/admin/evidence-bridge", PREFIX + "/api/admin/stage-evidence", PREFIX + "/api/admin/stage-evidence/refresh", PREFIX + "/api/admin/project-collection/assessment"} or path.startswith(PREFIX + "/api/admin/mappings/")
+    if home_paused():
+        if method not in {"GET", "HEAD"}:
+            return await error(503, "데이터 수집과 변경을 일시 중단했습니다. 기존 자료는 조회할 수 있습니다.")
+        asset = paused_asset(path)
+        if asset:
+            mime, data = asset
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", mime), (b"content-length", str(len(data)).encode()),
+                (b"cache-control", b"no-store"), (b"x-content-type-options", b"nosniff"),
+            ]})
+            await send({"type": "http.response.body", "body": b"" if method == "HEAD" else data})
+            return
+
+    slice_start = path == PREFIX + "/api/project-collection/slices/start"
+    if slice_start and method != "POST":
+        return await error(405, "method not allowed", [(b"allow", b"POST")])
+    admin_write = method == "POST" and (slice_start or path in {PREFIX + "/api/admin/policy-information", PREFIX + "/api/admin/refresh", PREFIX + "/api/admin/evidence-bridge", PREFIX + "/api/admin/stage-evidence", PREFIX + "/api/admin/stage-evidence/refresh", PREFIX + "/api/admin/project-collection/assessment"} or path.startswith(PREFIX + "/api/admin/mappings/")
                                         or path.startswith(PREFIX + "/api/admin/targets/")
                                         or re.fullmatch(r"/poc/home/api/admin/program-information/[^/]+", path)
                                         or re.fullmatch(r"/poc/home/api/admin/project-information/[^/]+", path)

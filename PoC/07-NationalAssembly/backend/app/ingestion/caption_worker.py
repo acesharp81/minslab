@@ -55,6 +55,8 @@ def persist_caption_message(
     artifact = RawStore(raw_dir).save(payload, parser_version=parser_version)
     parsed = (parse_regular_caption(content.decode("utf-8"), source_url, received_at) if regular
               else parse_assembly_caption_message(content.decode("utf-8")))
+    if not str(parsed["transcript"] or "").strip():
+        raise AdapterError("empty caption")
     speaker_segments = parsed["speaker_segments"]
     speaker_label = None
     if isinstance(speaker_segments, list) and speaker_segments:
@@ -120,9 +122,16 @@ def capture_broadcast(
     retry = True
     try:
         with open_caption_stream(source_url) as websocket:
+            last_new_caption = time.monotonic()
             while True:
+                # Ping frames, malformed messages and replayed revisions do not
+                # prove this socket is still carrying the meeting.
+                if time.monotonic() - last_new_caption >= 45:
+                    with connect(database_url) as connection:
+                        LiveRepository(connection).mark_official_caption_timeout(broadcast_id)
+                    break
                 try:
-                    message = websocket.recv(timeout=15)
+                    message = websocket.recv(timeout=min(15, max(0.1, 45 - (time.monotonic() - last_new_caption))))
                 except TimeoutError:
                     with connect(database_url) as connection:
                         repository = LiveRepository(connection)
@@ -158,6 +167,8 @@ def capture_broadcast(
                             broadcast_id, worker_id, lease_seconds
                         )
                     stored += int(result["revision_inserted"])
+                    if result["revision_inserted"]:
+                        last_new_caption = time.monotonic()
                     duplicates += int(not result["revision_inserted"])
                     if not alive:
                         retry = False
@@ -166,7 +177,7 @@ def capture_broadcast(
                     malformed += 1
     except Exception:
         # A connection-level failure never reaches recv(), so it must also
-        # advance the same 45-second official-caption failover clock.
+        # mark the caption feed degraded without requesting an audio transcription.
         try:
             with connect(database_url) as connection:
                 LiveRepository(connection).mark_official_caption_timeout(

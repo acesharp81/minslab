@@ -39,7 +39,7 @@
     event.preventDefault();busy(true);$('pc-slice-download').hidden=true;$('pc-slice-result').textContent='';message('생성을 요청하고 있습니다…');
     const query=new URLSearchParams({target:$('pc-slice-target').value,mode:$('pc-slice-mode').value,since:$('pc-slice-since').value,golden:String($('pc-slice-golden').checked)});
     try{
-      const state=await request('/project-collection/slices/start?'+query);job=state.id;
+      const state=await request('/project-collection/slices/start?'+query,{method:'POST'});job=state.id;
       try{sessionStorage.setItem('home-slice-job',job);}catch(_){}render(state);
     }catch(error){message(error.message);busy(false);}
   });

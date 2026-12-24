@@ -26,6 +26,17 @@ def schedule_entry(*, committee: str, scheduled_date: str, start_time: str, titl
 
 
 class ScheduleWorkerTests(unittest.TestCase):
+    def test_single_digit_and_malformed_times_are_isolated(self):
+        from app.ingestion.schedule_worker import normalize_schedule_rows
+        def row(value):
+            return ScheduleSourceRecord("key", "위원회", "회의", "2099-01-02", value,
+                                        "전체회의", "행정안전위원회", None, None, None, None)
+        entries = normalize_schedule_rows([row("9:00~9:30:15"), row("25:10"), row("09:00")], digest="test")
+        self.assertEqual(entries[0].start_time, entries[2].start_time)
+        self.assertEqual(entries[0].end_time.isoformat(), "09:30:15")
+        self.assertEqual(entries[1].time_text, "25:10")
+        self.assertIsNone(entries[1].start_time)
+
     def test_ktv_live_council_schedule_is_normalized_for_calendar(self):
         html = b"""
         <table><tr>

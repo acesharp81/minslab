@@ -5,6 +5,7 @@ import argparse
 import json
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any
 
 from ..config import get_settings
@@ -14,7 +15,7 @@ from ..db.topic_structure_repository import TopicStructureRepository
 from ..db.summary_repository import SummaryRepository
 from ..db.openai_daily_budget import DailyTokenLimitReached
 from ..services.structure_review import (
-    PROFILE, DOCUMENT_PROFILE, VERIFY_PROFILE, BATCH_START, review_candidates, review_prompt, review_schema, validated_review, valid_review_subset,
+    PROFILE, DOCUMENT_PROFILE, VERIFY_PROFILE, LABEL_PROFILE, BATCH_START, review_candidates, review_prompt, review_schema, validated_review, valid_review_subset,
 )
 from ..services.structure_retry import retry_allowance, retry_pool
 from ..services.topic_structure import materialize
@@ -140,7 +141,8 @@ def process_available(limit: int = 1, batch_limit: int = 1, workers: int = 1) ->
             if not brief:
                 continue
             sid = brief['topic_structure']['revision_id']
-            if review_candidates(brief, repo.snapshot(sid), repo.batches(sid)):
+            history = partial(repo.review_history, sid, [PROFILE, DOCUMENT_PROFILE, VERIFY_PROFILE, LABEL_PROFILE])
+            if review_candidates(brief, partial(repo.snapshot, sid), history):
                 ids.append(item['broadcast_id'])
             if len(ids) >= limit:
                 break

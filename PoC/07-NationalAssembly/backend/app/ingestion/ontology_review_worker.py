@@ -193,7 +193,16 @@ def process_available(limit: int = 1, batch_limit: int = 1, workers: int = 1) ->
             if str(item['broadcast_id']) not in ended:
                 continue
             brief = selected_structure(c, item)
-            if brief and pending_items(brief, TopicStructureRepository(c).batches(brief['topic_structure']['revision_id'])):
+            if not brief:
+                continue
+            # Ignore reports with no unresolved ontology targets without fetching any history.
+            possible = pending_items(brief, [])
+            if not possible:
+                continue
+            prior = TopicStructureRepository(c).review_history(
+                brief['topic_structure']['revision_id'], [PROFILE], ontology_start=BATCH_START,
+            )
+            if not prior or pending_items(brief, prior):
                 ids.append(item['broadcast_id'])
             if len(ids) >= limit:
                 break

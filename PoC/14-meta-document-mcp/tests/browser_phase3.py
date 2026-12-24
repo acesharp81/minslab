@@ -39,6 +39,8 @@ def run(args):
             with page.expect_response(lambda r: r.url.endswith("/api/work/discard")) as res:
                 get("#discard").click()
             assert res.value.ok
+            # The old review page also has a hidden, enabled start button until navigation.
+            expect(get("#start")).to_be_visible()
             expect(get("#start")).to_be_enabled()
 
         def save_form():

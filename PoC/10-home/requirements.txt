@@ -2,6 +2,7 @@ fastapi==0.162.0
 uvicorn==0.34.2
 httpx==0.28.1
 beautifulsoup4==4.13.4
+soupsieve==4.1.6
 SQLAlchemy==2.0.40
 psycopg[binary]==3.2.6
 alembic==1.15.2

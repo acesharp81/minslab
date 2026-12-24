@@ -19,6 +19,7 @@ SLOT = re.compile(r"\{([\w가-힣][\w .()/-]{0,79})\}")
 PREVIEW_TEXT = "Preview/PrvText.txt"
 PREVIEW_IMAGE = "Preview/PrvImage.png"
 MANIFEST = "Contents/content.hpf"
+OUTPUT_MARK = "metadoc.output.v1"
 MIME = b"application/hwp+zip"
 
 
@@ -56,6 +57,18 @@ def xml(data: bytes):
 
 def serialize(root) -> bytes:
     return ET.tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True)
+
+
+def mark_output(parts):
+    """Identify generated documents across jobs without embedding a user or job identifier."""
+    tree = xml(parts[MANIFEST])
+    meta = tree.find("./{*}metadata")
+    if meta is None or not ET.QName(meta).namespace:
+        invalid("생성본을 표시할 문서 속성 영역이 없습니다.")
+    if not any(n.get("name") == OUTPUT_MARK for n in meta):
+        tag = ET.QName(ET.QName(meta).namespace, "meta")
+        ET.SubElement(meta, tag, name=OUTPUT_MARK, content="text").text = "generated"
+    parts[MANIFEST] = serialize(tree)
 
 
 def pack(parts: dict[str, bytes]) -> bytes:

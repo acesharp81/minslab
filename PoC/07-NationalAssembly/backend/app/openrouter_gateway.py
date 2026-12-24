@@ -100,7 +100,10 @@ class AdmissionController:
 
 
 controller = AdmissionController(rpm=RPM_LIMIT, max_inflight=MAX_INFLIGHT)
+from .services.gpt_policy import router as gpt_router
+
 app = FastAPI(title="Minslab OpenRouter Gateway", docs_url=None, redoc_url=None)
+app.include_router(gpt_router)
 _schema_lock = threading.Lock()
 _schema_ready_path: Path | None = None
 
@@ -456,6 +459,8 @@ def shared_budget_action(action: str, request: Request, x_minslab_meter_token: s
     from .db.openai_daily_budget import DailyTokenLimitReached
     try:
         payload = json.loads(request.scope.get("_body", b"") or b"{}")
+        if isinstance(payload, dict) and str(payload.get("event_id", "")).startswith("gpt2-"):
+            return _gateway_error(403, "v2_required")
         settings = get_settings()
         if action == 'reserve':
             if payload.get('model') == 'solar-pro4': _shared_snapshot()

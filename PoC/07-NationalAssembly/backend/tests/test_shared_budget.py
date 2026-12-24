@@ -158,15 +158,37 @@ def test_home_gateway_requires_auth_and_pins_approved_free_model(monkeypatch):
     assert response.status_code==200 and response.json()['cached']
 
 
-def test_monthly_100_is_one_atomic_cap_across_three_concurrent_projects(ledger):
+def test_meta_uses_existing_daily_groups_and_credit(ledger):
+    connect, s = ledger
+    with connect() as c:
+        for model, group in [('gpt-5.4', 'main'), ('gpt-5.4-mini', 'mini')]:
+            event = 'meta-event-' + group
+            b.reserve(c, s, event, 'poc14', model, 1000, 100)
+            b.settle(c, event, 90, 10, 0.001)
+            assert OpenAIGroupBudget(c, group).today()['total_tokens'] == 100
+            with pytest.raises(DailyTokenLimitReached):
+                OpenAIGroupBudget(c, group).reserve(b.daily_limit(s, group), b.daily_limit(s, group))
+            with pytest.raises(b.BudgetUnavailable):
+                b.reserve(c, s, event + '-credit', 'poc14', model, 1, 1, force_credit=True)
+        assert card(c, s, 'openai-shared')['remaining'] == 8
+        b.reserve(c, s, 'meta-astra', 'poc14', 'gpt-6.3-astra', 1000, 100)
+        assert card(c, s, 'openai-shared')['reserved'] == pytest.approx(0.024)
+        b.settle(c, 'meta-astra', 500, 50, 0.006)
+        assert card(c, s, 'openai-shared')['remaining'] == pytest.approx(7.994)
+        with pytest.raises(b.BudgetUnavailable):
+            b.reserve(c, s, 'meta-long', 'poc14', 'gpt-6.3-astra', 64001, 100)
+
+
+def test_monthly_100_is_one_atomic_cap_across_concurrent_projects(ledger):
     connect,s=ledger;s=s.model_copy(update={'openai_credit_budget_usd':100})
     with connect() as c:
         c.execute('INSERT INTO openai_credit_grant_usage(grant_id,spent_usd,unknown_usd) VALUES(%s,%s,%s)',('test',99.8,.1))
     def attempt(project):
         try:
-            with connect() as c:return b.reserve(c,s,'monthly-cap-'+project,project,'gpt-6-luna',200000,20000)
+            model, ib, ob = ('gpt-6.3-astra', 1250, 1000) if project == 'poc14' else ('gpt-6-luna', 200000, 20000)
+            with connect() as c:return b.reserve(c,s,'monthly-cap-'+project,project,model,ib,ob)
         except b.BudgetUnavailable:return None
-    with ThreadPoolExecutor(max_workers=3) as pool:results=list(pool.map(attempt,['poc7','poc10','poc11']))
+    with ThreadPoolExecutor(max_workers=5) as pool:results=list(pool.map(attempt,['poc7','poc10','poc11','poc13','poc14']))
     assert sum(result is not None for result in results)==1
     with connect() as c:
         used=c.execute('SELECT spent_usd+unknown_usd+reserved_usd,reserved_usd FROM openai_credit_grant_usage WHERE grant_id=%s',('test',)).fetchone()

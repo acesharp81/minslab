@@ -3,6 +3,7 @@ import csv
 import io
 import json
 from datetime import date
+from .csv_cells import spreadsheet_cell
 from .source_authority import authority, LABELS, clean, public_url
 from .read_scope import projection_reads
 
@@ -17,7 +18,7 @@ def csv_text(headers, rows):
     out=io.StringIO();writer=csv.writer(out);writer.writerow(headers)
     for row in rows:
         # Spreadsheet formulas must not execute source-supplied text on opening.
-        writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v for v in row])
+        writer.writerow(map(spreadsheet_cell, row))
     return '\ufeff'+out.getvalue()
 
 def records(service, matrix, collection_status=None):

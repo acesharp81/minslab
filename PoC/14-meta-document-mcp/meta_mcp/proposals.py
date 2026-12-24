@@ -4,7 +4,14 @@ import re
 
 from . import context_model, review
 from .evidence import fact, status
-from .metadata import MAX_SPANS, check_rules, defaults, fits
+from .metadata import (
+    MAX_SPANS,
+    budget_context,
+    check_rules,
+    compatible_amount,
+    defaults,
+    fits,
+)
 from .package import DocumentError
 
 
@@ -81,6 +88,11 @@ def template_candidates(parts, rows):
             **defaults(row["label"]),
             **{k: row.get(k) for k in ("kind", "limit", "instruction", "required")},
         }
+        if rule["label"] == "예산" and rule["kind"] == "number":
+            scope = budget_context(text, index)
+            label = {"total": "총사업비", "annual": "당해연도 사업비", "spent": "집행액"}.get(scope)
+            if label:
+                rule.update(label=label, instruction=defaults(label)["instruction"])
         try:
             check_rules({"f1": rule})
         except DocumentError:
@@ -108,7 +120,7 @@ def template_candidates(parts, rows):
     ]
 
 
-def missing(job, source_ids):
+def missing(job, source_ids, *, local=False):
     sources = {s["id"]: s for s in job["sources"]}
     if (
         not isinstance(source_ids, list)
@@ -118,12 +130,14 @@ def missing(job, source_ids):
         or len(set(source_ids)) != len(source_ids)
     ):
         raise DocumentError("ACCESS_DENIED", "이 작업의 자료를 선택하세요.")
-    if "origin" in job:
+    if "origin" in job and not local:
         raise DocumentError("INVALID_VALUE", "재사용 작업의 자료는 이전 확정본에 연결되어 있습니다.")
     rules = {
         k: r
         for k, r in review.field_rules(job).items()
-        if status(job, k) == "missing" and k not in job["reviews"]
+        if status(job, k) == "missing"
+        and k not in job["reviews"]
+        and not job.get("origin", {}).get("mapping", {}).get(k)
     }
     lines = {
         str(i): (src, p)
@@ -146,6 +160,8 @@ def fact_candidates(job, rules, lines, rows, method="context"):
         start = unique_quote(p["text"], quote)
         rule = rules[key]
         if start is None or not fits(rule, quote) or len(quote) > rule["limit"]:
+            continue
+        if not compatible_amount(rule, p["text"], start):
             continue
         if rule["kind"] == "date" and re.search(r"기간|[~∼～–—]|부터", p["text"]):
             continue
@@ -176,7 +192,7 @@ def analyze(draft, params):
 
 
 def find(job, source_ids):
-    rules, lines = missing(job, source_ids)
+    rules, lines = missing(job, source_ids, local=True)
     if not rules or not lines:
         raise DocumentError("REVIEW_REQUIRED", "아직 검토하지 않은 누락 항목이 없습니다.")
     rows = context_model.field_matches(rules, lines)

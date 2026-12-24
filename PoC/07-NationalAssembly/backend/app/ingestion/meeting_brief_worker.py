@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..db.caption_policy import audio_allowed, transcript_source
+
 import argparse
 import json
 import time
@@ -853,20 +855,21 @@ def recent_openai_mapping_candidate() -> UUID | None:
     with connect(get_settings().database_url) as connection:
         row = connection.execute(
             """
-            WITH latest AS (
-                SELECT DISTINCT ON (broadcast_id)
-                       broadcast_id, provider, meeting_brief_payload(id,brief) AS brief
-                FROM meeting_briefs
-                WHERE provider IN ('mistral', 'nvidia', 'openrouter', 'openai', 'gemini', 'groq')
-                ORDER BY broadcast_id, generated_at DESC, id DESC
+            WITH recent AS MATERIALIZED (
+                SELECT DISTINCT ON (b.broadcast_id)
+                       b.broadcast_id, b.id, b.provider, l.ended_at
+                FROM meeting_briefs b JOIN live_broadcasts l ON l.id=b.broadcast_id
+                WHERE b.provider IN ('mistral', 'nvidia', 'openrouter', 'openai', 'gemini', 'groq')
+                  AND l.lifecycle_status='ENDED' AND l.ended_at >= now() - interval '7 days'
+                ORDER BY b.broadcast_id, b.generated_at DESC, b.id DESC
+            ), latest AS MATERIALIZED (
+                SELECT r.broadcast_id, r.ended_at, meeting_brief_payload(b.id,b.brief) AS brief
+                FROM recent r JOIN meeting_briefs b ON b.id=r.id
+                WHERE r.provider IN ('nvidia','openrouter','openai','gemini','groq')
             )
             SELECT latest.broadcast_id
             FROM latest
-            JOIN live_broadcasts broadcast ON broadcast.id = latest.broadcast_id
-            WHERE latest.provider IN ('nvidia','openrouter','openai','gemini','groq')
-              AND NOT (latest.brief ? 'finalization')
-              AND broadcast.lifecycle_status = 'ENDED'
-              AND broadcast.ended_at >= now() - interval '7 days'
+            WHERE NOT (latest.brief ? 'finalization')
               AND COALESCE(
                     (latest.brief->'live_topic_lineage'->>'unmapped_cluster_count')::int,
                     0
@@ -877,7 +880,7 @@ def recent_openai_mapping_candidate() -> UUID | None:
               AND (COALESCE(latest.brief->'live_topic_assignment'->>'semantic_mapping_version','') <> %s
                    OR latest.brief->'live_topic_assignment'->>'semantic_mapping_status' = 'FAILED')
               AND COALESCE((latest.brief->'live_topic_assignment'->>'semantic_mapping_retry_after')::timestamptz,'-infinity') <= now()
-            ORDER BY broadcast.ended_at DESC
+            ORDER BY latest.ended_at DESC
             LIMIT 1
             """,
             (MAPPING_VERSION,),
@@ -905,7 +908,7 @@ def eligible_broadcast_ids(limit: int = 1) -> list[UUID]:
     provider, model, prompt_version = meeting_brief_identity(settings)
     with connect(settings.database_url) as connection:
         rows = connection.execute(
-            """
+            f"""
             SELECT broadcast.id FROM live_broadcasts broadcast
             WHERE (
                     (broadcast.institution = 'LEGISLATURE' AND broadcast.source_system = 'assembly.webcast.go.kr')
@@ -924,10 +927,12 @@ def eligible_broadcast_ids(limit: int = 1) -> list[UUID]:
               AND EXISTS (
                   SELECT 1 FROM transcript_segments segment
                   WHERE segment.broadcast_id = broadcast.id AND segment.is_final = true
+                    AND {transcript_source('broadcast', 'segment')}
               )
               AND NOT EXISTS (
                   SELECT 1 FROM executive_audio_chunks audio
                   WHERE audio.broadcast_id = broadcast.id
+                    AND {audio_allowed('broadcast')}
                     AND audio.transcription_status <> 'TRANSCRIBED'
               )
               AND (
@@ -1153,6 +1158,12 @@ def main() -> None:
             flush=True,
         )
         return
+    if not args.broadcast_id and not args.once:
+        from threading import Thread
+        from ..db.read_projection_cache import projection_cache
+        from .live_discussion_worker import follow_live
+        projection_cache.configure_report_worker()
+        Thread(target=follow_live, name="live-discussion-poll", daemon=True).start()
     while True:
         if not args.broadcast_id:
             from .report_finalization import process_available as finalize_available
@@ -1161,7 +1172,7 @@ def main() -> None:
         if not args.broadcast_id:
             from .live_discussion_worker import process_available as live_discussion_available
             try:
-                live_groups = live_discussion_available()
+                live_groups = live_discussion_available(include_live=args.once)
                 print(json.dumps({'event':'live_discussion.run','items':live_groups}, ensure_ascii=False),flush=True)
             except Exception as exc:
                 print(json.dumps({'event':'live_discussion.error','error':safe_brief_error_code(exc)}),flush=True)
@@ -1210,6 +1221,7 @@ def main() -> None:
                 print(json.dumps({'event': 'structured_narrative.error', 'error': safe_brief_error_code(exc)}), flush=True)
         if args.once or args.broadcast_id:
             return
+        print(json.dumps({"event": "meeting_brief.projection_cache", **projection_cache.stats()}), flush=True)
         from ..services.narrative_retry import progress_poll_delay
         time.sleep(progress_poll_delay(args.interval, finalizations if not args.broadcast_id else []))
 

@@ -343,7 +343,7 @@ async function start() {
   AnnualSupply.start();ReportMD.start();
   HistoryPanel.start();
   PolicyDashboard.start();MappingWorkbench.start();PolicySchematic.start();PolicyGeo3D.start();PolicyReport.start();Policy907.start();
-  const day = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+  const day = document.documentElement.dataset.homeCutoff || new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
   $('as-of').value = day; $('as-of').max = day;
   try {
     // Static integrity documents do not wait for database-backed catalogues.
@@ -402,9 +402,9 @@ async function pollCollectionStatus(){
   }catch(_){}finally{sourcePolling=false;}
 }
 $('view-update-notice').addEventListener('click',()=>{if($('view-update-notice').dataset.view===state.view)load();});
-setInterval(pollCollectionStatus,60000);
+if(!document.documentElement.dataset.homeCutoff)setInterval(pollCollectionStatus,60000);
 let viewPolling=false;
-setInterval(async()=>{
+if(!document.documentElement.dataset.homeCutoff)setInterval(async()=>{
   const view=state.view;
   if(viewPolling||document.hidden||!$('loading').hidden||document.querySelector('dialog[open]')||!state.viewVersion||!['projects','policy-progress','program-progress'].includes(view))return;
   viewPolling=true;
@@ -414,3 +414,12 @@ setInterval(async()=>{
   }catch(_){}finally{viewPolling=false;}
 },60000);
 start();
+
+// Retain the current tab even when the workspace is embedded in a PoC frame.
+document.addEventListener('click', function minslabAdminReturn(event) {
+  const link = event.target.closest('a[href="/admin"]');
+  if (!link || event.defaultPrevented) return;
+  event.preventDefault();
+  const next = location.pathname + location.search + location.hash;
+  window.top.location.href = '/admin?next=' + encodeURIComponent(next);
+});

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from .building_context import BuildingContext
+from .csv_cells import spreadsheet_cell
 from .infrastructure import InfrastructureContext
 from .db import engine_for
 from .service import HomeService, today
@@ -418,8 +419,9 @@ def create_app(engine=None, auto_collect=None):
         keys=('event_id','project_id','name','event_type','event_date','quantity','quantity_scope','source_revision_id','source_payload_hash','evidence_url')
         writer.writerow(('snapshot_id','known_at',*keys))
         for event in data['result']['selected_events']:
-            values=[str(event.get(k,'')) for k in keys]
-            writer.writerow([data['id'],data['known_at'],*["'"+v if v.startswith(('=','+','-','@')) else v for v in values]])
+            values = [data['id'], data['known_at'],
+                      *('None' if event.get(k, '') is None else event.get(k, '') for k in keys)]
+            writer.writerow(map(spreadsheet_cell, values))
         return Response('\ufeff'+output.getvalue(),media_type='text/csv',headers={'Content-Disposition':f'attachment; filename="HOME-{identity}-events.csv"'})
 
     @app.get(PREFIX + '/api/independent-metrics')
@@ -522,8 +524,7 @@ def create_app(engine=None, auto_collect=None):
         while True:
             data=service.historical_data(year=history_year,page=page,page_size=200,**f)
             for row in data['reports']:
-                writer.writerow({k:"'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v
-                                 for k in fields for v in [row.get(k)]})
+                writer.writerow({k: spreadsheet_cell(row.get(k)) for k in fields})
             if page*200>=data['report_total']:break
             page+=1
         return Response('\ufeff'+buffer.getvalue(),media_type='text/csv; charset=utf-8',
@@ -738,8 +739,7 @@ def create_app(engine=None, auto_collect=None):
                     item.update(year=annual["year"],year_offset=annual["offset"],target_stage=event.get("stage"),
                                 target_origin=event.get("origin"),target_units=event.get("units"),target_month=event.get("month"),
                                 target_basis=event.get("basis"),status=annual["status"],evidence_url=event.get("evidence_url"))
-                    writer.writerow({key:"'"+value if isinstance(value,str) and value.startswith(("=","+","-","@")) else value
-                                     for key,value in item.items()})
+                    writer.writerow({key: spreadsheet_cell(value) for key, value in item.items()})
         return Response("\ufeff"+buffer.getvalue(),media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition":'attachment; filename="home-annual-targets.csv"'})
 
@@ -959,7 +959,7 @@ def create_app(engine=None, auto_collect=None):
         # cards/maps, including approved projects that started in earlier years.
         for row in model.get('portfolio_cohorts',[]):
             item={key:row.get(key) for key in fields}
-            writer.writerow({k:"'"+v if isinstance(v,str) and v.startswith(('=','+','-','@')) else v for k,v in item.items()})
+            writer.writerow({k: spreadsheet_cell(v) for k, v in item.items()})
         return Response('\ufeff'+buffer.getvalue(),media_type='text/csv; charset=utf-8',
                         headers={'Content-Disposition':'attachment; filename="home-907-cohorts.csv"'})
 
@@ -1274,8 +1274,9 @@ def create_app(engine=None, auto_collect=None):
         writer.writerow(['사업','지역','정책','프로그램']+list(STAGES.values()))
         for row in data['items']:
             if collection_status and not any(c['status']==collection_status for c in row['cells'].values()):continue
-            writer.writerow([row['name'],row['region'],row['policy_name'],row['program']]+[
-                collection_cell_text(row['cells'][s]) for s in STAGES])
+            values = [row['name'], row['region'], row['policy_name'], row['program'],
+                      *(collection_cell_text(row['cells'][stage]) for stage in STAGES)]
+            writer.writerow(map(spreadsheet_cell, values))
         return Response('\ufeff'+buffer.getvalue(),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="home-project-collection.csv"'})
 
     @app.get(PREFIX + '/api/project-collection/dataset.csv')
@@ -1294,7 +1295,7 @@ def create_app(engine=None, auto_collect=None):
     def dataset_slice_options():
         return slice_options()
 
-    @app.get(PREFIX + '/api/project-collection/slices/start')
+    @app.post(PREFIX + '/api/project-collection/slices/start')
     def dataset_slice_start(request: Request, target: str = Query('the-housing', max_length=60),
                             mode: str = Query('delta', pattern='^(delta|full)$'),
                             since: str = Query('2026-10-22T00:00', max_length=40), golden: bool = True):
@@ -1364,9 +1365,7 @@ def create_app(engine=None, auto_collect=None):
         for row in service.projects(**f):
             item = {k: row.get(k) for k in fields}
             item.update(mapping_status=row["mapping"]["status"], policy_id=row["mapping"]["policy_id"])
-            # Spreadsheet formulas are disabled even for untrusted official text.
-            item = {k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@")) else v for k, v in item.items()}
-            writer.writerow(item)
+            writer.writerow({k: spreadsheet_cell(v) for k, v in item.items()})
         return Response("\ufeff" + buffer.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="home-seoul-gyeonggi.csv"'})
 
     @app.get(PREFIX + "/api/admin/status")

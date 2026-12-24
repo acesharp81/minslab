@@ -35,10 +35,10 @@ def test_stt_activity_does_not_mask_official_timeout(repo):
     assert r.mark_official_caption_timeout(bid)
     assert r.connection.execute('SELECT official_caption_state,official_caption_recovery_started_at FROM live_broadcasts').fetchone()==('DEGRADED',None)
 
-def test_reconnect_after_gap_restarts_stable_window(repo):
+def test_first_official_caption_preempts_stt(repo):
     r,bid=repo
-    assert r.mark_official_caption_received(bid)=='RECOVERING'
-    assert r.connection.execute("SELECT active_transcript_source,official_caption_recovery_started_at=now() FROM live_broadcasts").fetchone()==('AI_STT',True)
+    assert r.mark_official_caption_received(bid)=='ACTIVE'
+    assert r.connection.execute('SELECT active_transcript_source,official_caption_recovery_started_at FROM live_broadcasts').fetchone()==('OFFICIAL_CAPTION',None)
 
 def test_continuous_feed_stops_stt_once_with_audit_event(repo):
     r,bid=repo

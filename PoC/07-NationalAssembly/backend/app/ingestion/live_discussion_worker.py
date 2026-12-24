@@ -88,9 +88,64 @@ def _clear_resumed(c: Any, broadcast_id: Any, turns: list[dict[str, Any]], state
                   "WHERE broadcast_id=%s AND last_error='BUDGET_WAIT' AND content_hash=ANY(%s)", (broadcast_id,hashes))
 
 
-def process_available() -> list[dict[str, Any]]:
+def _live_versions() -> dict[Any, tuple]:
+    """No transcript scans when live summaries have not changed."""
     with connect(get_settings().database_url) as c:
-        rows=c.execute("SELECT id FROM live_broadcasts WHERE institution='LEGISLATURE' AND source_system='assembly.webcast.go.kr' AND (committee_name=ANY(%s) OR external_id=ANY(%s)) AND (lifecycle_status='LIVE' OR (lifecycle_status='ENDED' AND ended_at>now()-interval '1 hour')) ORDER BY detected_at DESC LIMIT 2",([*TARGET_COMMITTEES,*NATIONAL_ASSEMBLY_BODIES], meeting_ids())).fetchall()
+        rows = c.execute("""
+            SELECT b.id, COUNT(s.id), MAX(s.updated_at)
+            FROM live_broadcasts b
+            JOIN transcript_utterance_summaries s ON s.broadcast_id=b.id
+            WHERE b.institution='LEGISLATURE' AND b.source_system='assembly.webcast.go.kr'
+              AND (b.committee_name=ANY(%s) OR b.external_id=ANY(%s))
+              AND b.lifecycle_status='LIVE'
+            GROUP BY b.id
+        """, ([*TARGET_COMMITTEES, *NATIONAL_ASSEMBLY_BODIES], meeting_ids())).fetchall()
+    return {bid: (count, stamp) for bid, count, stamp in rows}
+
+
+def _live_tick(executor: Any, running: dict, done: dict, versions: dict) -> None:
+    # Each future owns one meeting. A changed version during the call stays due.
+    for bid in list(running):
+        version, future = running[bid]
+        if not future.done():
+            continue
+        del running[bid]
+        try:
+            result = future.result()
+            if result['status'] == 'CACHED':
+                done[bid] = version
+            elif result['status'] == 'CLASSIFIED' and not result.get('pending_in_batch'):
+                # A full batch may leave additional unclassified turns.
+                from ..services.live_discussion_classification import BATCH_SIZE
+                if result.get('processed', 0) < BATCH_SIZE:
+                    done[bid] = version
+            print(json.dumps({'event':'live_discussion.run','items':[result]},ensure_ascii=False),flush=True)
+        except Exception as exc:
+            _retry_after[str(bid)] = time.monotonic() + 120
+            print(json.dumps({'event':'live_discussion.error','error':type(exc).__name__}), flush=True)
+    for bid in set(done).difference(versions):
+        del done[bid]
+    for bid, version in versions.items():
+        if bid in running or done.get(bid) == version or time.monotonic() < _retry_after.get(str(bid),0):
+            continue
+        running[bid] = (version, executor.submit(process_one, bid))
+
+
+def follow_live() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    running, done = {}, {}
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="live-discussion") as executor:
+        while True:
+            try:
+                _live_tick(executor, running, done, _live_versions())
+            except Exception as exc:
+                print(json.dumps({'event':'live_discussion.poll_error','error':type(exc).__name__}),flush=True)
+            time.sleep(15)
+
+
+def process_available(*, include_live: bool = True) -> list[dict[str, Any]]:
+    with connect(get_settings().database_url) as c:
+        rows=c.execute("SELECT id FROM live_broadcasts WHERE institution='LEGISLATURE' AND source_system='assembly.webcast.go.kr' AND (committee_name=ANY(%s) OR external_id=ANY(%s)) AND ((%s AND lifecycle_status='LIVE') OR (lifecycle_status='ENDED' AND ended_at>now()-interval '1 hour')) ORDER BY detected_at DESC LIMIT 4",([*TARGET_COMMITTEES,*NATIONAL_ASSEMBLY_BODIES], meeting_ids(), include_live)).fetchall()
         recovery=c.execute("""SELECT b.id FROM live_broadcasts b WHERE b.institution='LEGISLATURE'
             AND b.source_system='assembly.webcast.go.kr' AND (b.committee_name=ANY(%s) OR b.external_id=ANY(%s))
             AND b.lifecycle_status='ENDED' AND NOT (b.id=ANY(%s::uuid[])) AND (

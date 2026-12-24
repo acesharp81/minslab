@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from app.config import Settings
+from app.daily_access import today_password
 from app.precheck import parse,KIND
 
 
@@ -33,7 +34,7 @@ def install(base,pdf,report,rendered=None):
     catalog=json.loads((ROOT/'rules/precheck-library/catalog.json').read_text());validate(catalog,pdf)
     s=Settings();output=[]
     with tempfile.TemporaryDirectory(prefix='poc11-reference-') as temp,httpx.Client(base_url=base,timeout=30) as client:
-        client.post('/api/login',json={'role':'admin','password':s.get('ADMIN_PASSWORD')}).raise_for_status()
+        client.post('/api/login',json={'role':'admin','password':today_password(s,'admin')}).raise_for_status()
         response=client.get('/api/references');response.raise_for_status();existing=response.json()
         for item in catalog['items']:
             body=dict(name=f"사전점검 {item['number']:02} · {item['title']} — 내부 검수 참고",kind=KIND,

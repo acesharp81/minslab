@@ -38,7 +38,8 @@ MinsLab은 Python ASGI 애플리케이션을 중심으로 로컬·원격 AI 채�
 
 | 구분 | 프로젝트 | 실행 화면 | 상세 문서 |
 | --- | --- | --- | --- |
-| Home | Local AI Chat | `/` | 이 문서의 Local AI Chat 섹션 |
+| Home | AI Chat | `/` | [홈 채팅](#홈-채팅) |
+| Dot | 보고서 아카이브 | `/dot` | [수신 API](docs/dots-api.md) · [운영과 검증](docs/dot-operations.md) |
 | PoC 01 | AI Safe Agent / AI 안전비서 | `/poc?project=ai-safe-agent` | [PoC/01-AISafeAgent](PoC/01-AISafeAgent/README.md) |
 | PoC 02 | 현장점검플랫폼 | `/poc?project=field-inspection-platform` | [PoC/02-field-inspection-platform](PoC/02-field-inspection-platform/README.md) |
 | PoC 04 | AI 언론동향 비서 | `/poc?project=master-press` | [PoC/04-master-press](PoC/04-master-press/README.md) |
@@ -48,9 +49,10 @@ MinsLab은 Python ASGI 애플리케이션을 중심으로 로컬·원격 AI 채�
 | Portfolio 10 | HOME · 주택정책의 실행·모니터링 | `/poc/home` · `/home` | [PoC/10-home](PoC/10-home/README.md) |
 | PoC 11 | 췤미! 이미지 검사 | `/poc?project=image-inspection` | [PoC/11-image-inspection](PoC/11-image-inspection/README.md) |
 | Portfolio 12 | 책자리 · EPUB · PDF · Markdown 리더 | `/portfolio?project=epub-reader` · `/epub` | [PoC/12-epub-reader](PoC/12-epub-reader/README.md) |
+| PoC 13 | 업무바통 | `/handover/` | [PoC/13-handover](PoC/13-handover/README.md) |
 | PoC 14 | 메타문서MCP | [`/poc/meta`](https://minslab.kr/poc/meta) · [`/meta`](https://minslab.kr/meta) | [PoC/14-meta-document-mcp](PoC/14-meta-document-mcp/README.md) |
 
-현재 1·2·4·6·11·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 최초 번호·폴더·서비스 URL은 유지합니다. 3·5·9번과 이전 포트폴리오 4개는 삭제했습니다. 4번은 코드·파이프라인·DB 스키마를 보존하고 데이터·백업만 비운 중지 상태입니다. 8번의 신규 수집은 설정에서 비활성화되어 있습니다.
+현재 1·2·4·6·11·13·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 최초 번호·폴더·서비스 URL은 유지합니다. 3·5·9번과 이전 포트폴리오 4개는 삭제했습니다. 4번은 코드·파이프라인·DB 스키마를 보존하고 데이터·백업만 비운 중지 상태입니다. 8번의 신규 수집은 설정에서 비활성화되어 있습니다.
 
 포트폴리오 등록 규칙은 [projects/README.md](projects/README.md), PoC 등록·배포 규칙은 [PoC/README.md](PoC/README.md)에 정리되어 있습니다.
 
@@ -70,7 +72,7 @@ Nginx
           │ localhost:8000
           ▼
 Uvicorn + main.py (minimal ASGI)
-  ├─ Ollama/Upstage chat and NDJSON streaming
+  ├─ OpenAI home chat and NDJSON streaming
   ├─ Supabase REST/Auth boundary
   ├─ Upstage / OpenRouter / Hugging Face / Cohere / KMA integrations
   ├─ project module loader
@@ -93,12 +95,13 @@ systemd minslab-monitor.timer
 ```text
 .
 ├── main.py                    # HTML, 공통 API, 정적 SPA 라우팅
+├── home_chat.py               # 홈 채팅 모델 권한과 OpenAI 응답 스트리밍
 ├── chunking_compare.py        # 청킹·임베딩·검색·RAG 공용 엔진
 ├── portfolio_loader.py        # projects/ 및 PoC/ project.json 자동 검색
 ├── env_utils.py               # 루트 .env 로딩과 다중 이름 설정 조회
 ├── supabase_store.py          # 채팅 기록 Supabase/로컬 fallback
 ├── analytics_store.py         # SQLite 방문 통계·LLM 호출 수·시스템 지표
-├── admin_auth.py              # 관리자 암호·서명 세션·요청 제한
+├── admin_auth.py              # 관리자 인증과 세션 확인
 ├── admin_page.py              # 관리자 화면
 ├── system_metrics.py          # Linux CPU·메모리·디스크·PSI 측정
 ├── runtime_monitor.py         # HTTP 요청·5xx·p95 지연 집계
@@ -119,13 +122,13 @@ systemd minslab-monitor.timer
 - 변수 이름과 공개 기본값은 가장 가까운 `.env.example`에 기록합니다.
 - 브라우저에는 Supabase publishable key만 전달할 수 있으며 service-role, LLM API key, 관리자 비밀값은 서버에만 둡니다.
 - React PoC는 개발 시 Vite를 사용하지만 운영에서는 빌드된 `dist/`를 기존 ASGI가 제공합니다.
-- 브라우저는 Ollama나 Upstage에 직접 접근하지 않고 백엔드의 통합 모델 목록과 스트리밍 API를 사용합니다.
+- 홈 채팅은 백엔드에서 관리자 세션을 확인한 뒤 OpenAI를 호출합니다.
 - 생성형 AI 출력은 자동 발송·확정 자료가 아니라 담당자 검토 전 초안입니다.
 - 생성 CSV, PKL, SQLite, 대화 기록, 분석 결과와 실제 환경파일은 Git 추적에서 제외합니다.
 
 ## What This App Includes
 
-- Local AI chat UI backed by Ollama and optional Upstage Solar modes, with conversation history support through Supabase.
+- OpenAI chat with administrator-only access to GPT 6.3 and conversation history through Supabase.
 - Portfolio and PoC archive pages for Python, ASGI, data analysis, RAG, and disaster-safety experiments.
 - Responsive desktop, tablet, and mobile layout with drawer menus for chat history and project navigation.
 - `.hwpx` text extraction from `Contents/section*.xml` files.
@@ -136,20 +139,17 @@ systemd minslab-monitor.timer
 - `06. AI Work Hub` PoC for approval-based document automation, MCP creation/distribution, and auditable execution.
 - `07. 지금 우리 국회에선` PoC for provenance-first Cabinet/National Assembly meetings, bills, votes, and policy-flow exploration.
 
-## Local AI Chat
+## 홈 채팅
 
-2026-10-31부터 로컬 Ollama 모델을 제거하고 `LOCAL_LLM_ENABLED=false`를 기본값으로 사용합니다. 홈 채팅은 Upstage 원격 모델을 제공하며, 로컬 LLM 중지는 장애로 표시하지 않습니다. 과거 로컬 실행 설명은 재설치할 때의 참고 자료입니다.
+홈(`/`)에서는 누구나 GPT 5.4 mini(기본값)와 GPT 5.4를 사용할 수 있습니다.
+관리자는 월 크레딧을 공유하는 경량 Luna·Terra, 일반 Astra도 선택할 수 있습니다.
+홈 채팅과 Dot은 `/admin/dot`의 공용 GPT 설정에서 역할별 모델과 단가를 읽습니다.
+관리자 세션이 없거나 만료되면 월 모델에 로그인 안내가 표시되고 선택이 잠깁니다.
+서버도 요청마다 세션을 확인하고 권한이 없으면 OpenAI 호출 전에 HTTP 401을 반환합니다.
 
-홈 채팅은 `/api/models`에서 사용 가능한 모델을 하나의 목록으로 제공합니다. `UPSTAGE_API_KEY`가
-있으면 Solar Pro 4, Solar Pro 3, Solar Pro 3 Fast가 Ollama 모델보다 먼저 표시되고 Solar Pro 4가
-기본값이 됩니다. 키가 없으면 설치된 Ollama 채팅 모델만 사용합니다. API 모델은 최대 출력 선택지를
-4,096~65,536으로, Ollama는 128~1,024로 분리하며 모델별 시스템 프롬프트와 출력 설정을
-브라우저에 저장합니다.
-
-모든 공급자는 같은 `/api/chat` NDJSON 계약으로 토큰을 스트리밍합니다. Solar Pro 4/3 요청에는
-중간 추론 때문에 최종 답변 예산이 지나치게 줄지 않도록 `UPSTAGE_REASONING_MIN_TOKENS` 하한을
-적용하고, Pro 3 Fast에는 별도의 reasoning effort를 요청하지 않습니다. API 키와 공급자 오류는
-브라우저에 노출하지 않고 서버 경계에서 정규화합니다.
+홈 채팅은 서버의 `OPENAI_API_KEY` 또는 기존 `OpenAI_API_KEY`로 OpenAI Responses API를 호출합니다.
+대화와 첨부 텍스트를 함께 보내며 `store: false`로 요청합니다. 브라우저는 모델별 시스템 프롬프트와
+최대 출력 토큰(4,096~65,536)을 저장합니다. 기존 Solar·Ollama API는 별도로 유지합니다.
 
 ## Project 01: AI Safe Agent PoC
 
@@ -242,6 +242,7 @@ Fill `.env` with your own values. Do not commit `.env`.
 
 Required for full functionality:
 
+- `OPENAI_API_KEY` for home chat
 - `OPENROUTER_API_KEY`
 - `SUPABASE2_URL`
 - `SUPABASE2_SERVICE_ROLE_KEY`
@@ -249,7 +250,7 @@ Required for full functionality:
 Optional:
 
 - `OLLAMA_BASE_URL`, defaults to `http://127.0.0.1:11434`
-- `UPSTAGE_API_KEY`, enables Solar Pro 4, Solar Pro 3, and Solar Pro 3 Fast in the main chat
+- `UPSTAGE_API_KEY`, enables Solar modes on the existing `/api/chat` endpoint
 - `UPSTAGE_BASE_URL`, defaults to `https://api.upstage.ai/v1`
 - `UPSTAGE_REASONING_MIN_TOKENS`, defaults to `4096` so reasoning does not consume the final answer budget
 - `NATIONAL_ASSEMBLY_UPSTREAM`, defaults to `http://127.0.0.1:18070` for the PoC 07 same-origin proxy
@@ -285,19 +286,15 @@ The API already accepts optional `account_id` and `scope_type` fields so a futur
 
 Page views are stored in the server-local `data/analytics.sqlite3` database through Python's built-in SQLite driver; no separate database server is required. Daily rollups remain available when raw IP visit events pass the configured retention period.
 
-Configure the administrator only in the untracked `.env` file:
+관리자는 [Google 로그인 운영 안내](docs/admin-google-login.md)에 따라 등록합니다. 통계 설정은 비공개 `.env`에 보관합니다.
 
 ```bash
-MINSLAB_ADMIN_PASSWORD=CHANGE_THIS_ADMIN_PASSWORD
-MINSLAB_ADMIN_SESSION_SECRET=YOUR_RANDOM_SESSION_SECRET
 MINSLAB_ANALYTICS_RETENTION_DAYS=90
 MINSLAB_MONITOR_URL=https://YOUR_DOMAIN/health
 # 시스템 지표 수집 주기는 현재 main.py의 SYSTEM_METRICS_INTERVAL_SECONDS(60초)를 사용합니다.
 ```
 
-The administrator password is configured through `MINSLAB_ADMIN_PASSWORD`. Keep its value in the private `.env` file. Optional outer quotes are removed and are not part of the password entered in the browser. Never include the configured value in documentation.
-
-Open `/admin` to inspect today's IP addresses, visited pages, referrers, and user agents. The password is never included in browser code. Authentication uses a signed, expiring `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `Total` means cumulative page views, while `Today` uses the `Asia/Seoul` calendar date.
+Open `/admin` with the registered Google account to view analytics. The site uses server-side sessions with an expiring `HttpOnly`, `Secure`, `SameSite=Strict` cookie. `Total` means cumulative page views, while `Today` uses the `Asia/Seoul` calendar date.
 
 The admin dashboard stores Linux resource samples every 60 seconds and graphs the most recent 48 hours. The five graphs intentionally cover only CPU, host memory, web-service memory, HTTP p95 latency, and root-disk usage. The compact health strip additionally checks an independent public HTTPS probe, HTTP 5xx rate, inode usage, I/O PSI, and systemd restart count. `HOST MEMORY` uses Linux `MemAvailable` and includes every PoC, Ollama, and desktop process; `WEB SERVICE` uses the `myservice.service` cgroup so application growth can be inspected separately. The operational verdict also checks available memory, Swap usage, memory PSI `avg10`, new OOM kills, and six-hour web-service growth. Samples older than seven days are removed automatically.
 
@@ -336,6 +333,8 @@ Important local API routes:
 - `POST /api/admin/logout`: clear an administrator session
 - `GET /api/admin/session`: inspect the current administrator session
 - `GET /api/admin/analytics`: list protected visit details and rollups
+- `GET /api/home-chat/models` returns the home model list and session-specific selection permissions.
+- `POST /api/home-chat` streams the selected OpenAI model's response as NDJSON.
 - `GET /api/models`: configured Upstage Solar modes followed by available Ollama chat models
 - `POST /api/chat`: provider-normalized streaming chat response
 - `GET /api/history`: load chat history

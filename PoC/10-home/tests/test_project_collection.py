@@ -225,6 +225,16 @@ class CollectionTests(unittest.TestCase):
         result=collection_matrix(self.s)
         self.assertFalse(any(g['stage']=='MOVE_IN' for g in result['gap_groups']))
 
+    def test_csv_output_keeps_text_numbers_and_worksheet_boundaries(self):
+        import csv
+        import io
+        from backend.collection_exports import csv_text
+        source = ["정상,사업\n명", " =사업명", "＠사업명", -3, 0, None]
+        encoded = csv_text(["사업", "근거", "지역", "변동", "수량", "미입력"], [source])
+        self.assertTrue(encoded.startswith('\ufeff'))
+        rows = list(csv.reader(io.StringIO(encoded[1:])))
+        self.assertEqual(rows[1], ["정상,사업\n명", "' =사업명", "'＠사업명", "-3", "0", ""])
+
     def test_csv_cell_preserves_dates_and_reference_semantics(self):
         from backend.project_collection import collection_cell_text
         self.project.update(source_id='lh_construction',completion_plan_date='2026-08-22')

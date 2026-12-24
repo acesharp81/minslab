@@ -15,10 +15,11 @@
 | 10 | [HOME](10-home/README.md) | 정부 정책과 서울·경기 사업 후보 수집·검토·현황 조회 | 독립 FastAPI + PostgreSQL/PostGIS + 루트 reverse proxy |
 | 11 | [췤미!](11-image-inspection/README.md) | 이미지 검사·OCR | 독립 API + SQLite |
 | 12 | [책자리](12-epub-reader/README.md) | EPUB·PDF·Markdown 읽기·로컬 서재·책갈피 | 정적 HTML/JS + 브라우저 IndexedDB |
+| 13 | [업무바통](13-handover/README.md) | 인수인계 보고서 | 독립 FastAPI |
 | 14 | [메타문서MCP](14-meta-document-mcp/README.md) | HWPX 양식 제작·메타정보 추출·확정값 재사용·MCP 문서 생성 | 독립 ASGI + 명령행 실행기 + 로컬 stdio MCP |
 
 
-현재 1·2·4·6·11·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 3·5·9번은 삭제했습니다. 4번은 코드·파이프라인·테이블 구조를 보존하고 데이터·백업만 초기화한 중지 상태입니다. 8번은 수집이 비활성화되어 있습니다.
+현재 1·2·4·6·11·13·14번은 PoC, 7·8·10·12번은 포트폴리오입니다. 3·5·9번은 삭제했습니다. 4번은 코드·파이프라인·테이블 구조를 보존하고 데이터·백업만 초기화한 중지 상태입니다. 8번은 수집이 비활성화되어 있습니다.
 
 포트폴리오로 전환할 때 폴더를 옮기거나 번호를 다시 부여하지 않습니다. `menu_group`만 `portfolio`로 변경하고 기존 `display_no`, `id`, URL을 유지합니다.
 

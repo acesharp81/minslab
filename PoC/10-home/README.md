@@ -825,7 +825,7 @@ sudo docker exec poc10-home-api python -m scripts.collect --source opm_press_wat
 
 관리자 요청은 부모 세션·허용 경로·동일 출처 검사를 거쳐 내부 `x-home-admin` 서명을 전달합니다. 내부 검증은 시간·메서드·경로를 포함하며 짧은 유효시간을 사용합니다. 브라우저에서 내부 비밀값을 사용하거나 인증을 우회하지 않습니다. 내부 API에 존재하는 관리 경로가 부모 프록시에서 모두 공개되는 것은 아닙니다.
 
-`.env`, `data/runtime/*.env`, 비밀번호·API 키는 저장소·스크린샷·공유 문서에 넣지 않습니다. 신규 환경에서만 예제 설정을 복사하고 환경별 값으로 채웁니다. API는 loopback에 바인딩하며 부모 프록시를 통해 공개합니다.
+`.env`와 배포 비밀값은 컨테이너의 공용 데이터 디렉터리 밖에 보관합니다. Docker CLI 배포는 기존 `data/runtime/api.env`와 `db.env`를 호스트의 비공개 백업 디렉터리로 이동합니다. 기존 CLI 설치에서 Compose로 전환할 때도 이 두 파일을 먼저 공용 마운트 밖으로 옮깁니다. 작업자는 [역할별 환경변수 목록](deploy/worker-environment.json)에 지정한 설정만 전달받습니다. 관리자 서명 키는 포털과 더주택 API에 공급합니다. API는 loopback에 바인딩하며 부모 프록시를 통해 공개합니다.
 
 <a id="deployment"></a>
 ### 8.5 배포와 되돌리기

@@ -282,7 +282,7 @@ class CommitteeRepository:
         ).fetchone()
         return row[0]
 
-    def list_target_meetings(self, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_target_meetings(self, *, limit: int = 50, leaders: dict | None = None) -> list[dict[str, Any]]:
         rows = self.connection.execute(
             """
             WITH selected AS (
@@ -324,7 +324,31 @@ class CommitteeRepository:
         items = [dict(zip(columns, row, strict=True)) for row in rows]
         if not items:
             return items
-        summaries = self.connection.execute(
+        ids = list(dict.fromkeys(item["conference_id"] for item in items))
+        if leaders is not None and all(key in leaders for key in ids):
+            summaries = [(key, *row) for key in ids for row in leaders[key]]
+        else:
+            summaries = self.document_leaders(ids)
+        by_id = {item["conference_id"]: item for item in items}
+        for item in items:
+            item["top_policy_topic"] = None
+            item["top_policy_topic_count"] = 0
+            item["top_related_ministry"] = None
+            item["top_related_ministry_count"] = 0
+            item["insight_status"] = "PROVISIONAL_DRAFT"
+        for conference_id, kind, label, count in summaries:
+            target = by_id[conference_id]
+            if kind == "TOPIC":
+                target["top_policy_topic"] = label
+                target["top_policy_topic_count"] = count
+            else:
+                target["top_related_ministry"] = label
+                target["top_related_ministry_count"] = count
+        return items
+
+    def document_leaders(self, conference_ids: list[str]) -> list[tuple]:
+        """Retain PostgreSQL collation for ties in document-level rankings."""
+        return self.connection.execute(
             """
             WITH selected_documents AS MATERIALIZED (
                 SELECT external.external_id AS conference_id,
@@ -372,25 +396,9 @@ class CommitteeRepository:
             """,
             (
                 self.source_system,
-                [item["conference_id"] for item in items], INSIGHT_VERSION,
+                conference_ids, INSIGHT_VERSION,
             ),
         ).fetchall()
-        by_id = {item["conference_id"]: item for item in items}
-        for item in items:
-            item["top_policy_topic"] = None
-            item["top_policy_topic_count"] = 0
-            item["top_related_ministry"] = None
-            item["top_related_ministry_count"] = 0
-            item["insight_status"] = "PROVISIONAL_DRAFT"
-        for conference_id, kind, label, count in summaries:
-            target = by_id[conference_id]
-            if kind == "TOPIC":
-                target["top_policy_topic"] = label
-                target["top_policy_topic_count"] = count
-            else:
-                target["top_related_ministry"] = label
-                target["top_related_ministry_count"] = count
-        return items
 
     def list_official_transcript(
         self, conference_id: str, *, offset: int = 0, limit: int = 100,
@@ -462,7 +470,10 @@ class CommitteeRepository:
         return result
 
     def policy_flow(self, committee_name: str | None = None) -> dict[str, Any]:
-        rows = self.connection.execute(
+        return self.aggregate_policy(self.policy_rows(committee_name), committee_name)
+
+    def policy_rows(self, committee_name: str | None = None) -> list[tuple]:
+        return self.connection.execute(
             """
             WITH selected_meetings AS MATERIALIZED (
                 SELECT external.external_id, external.meeting_id,
@@ -536,6 +547,9 @@ class CommitteeRepository:
             """,
             (self.source_system, committee_name, committee_name, INSIGHT_VERSION),
         ).fetchall()
+
+    @staticmethod
+    def aggregate_policy(rows: list[tuple], committee_name: str | None) -> dict[str, Any]:
         topics: dict[str, dict[str, Any]] = {}
         ministry_totals: dict[str, int] = {}
         committees: set[str] = set()

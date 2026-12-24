@@ -62,6 +62,36 @@ def stale():
     )
 
 
+def origin_status(db, job):
+    """Follow snapshot references only. Do not expose another job's data or owner."""
+    origin = job.get("origin")
+    visited = set()
+    while origin:
+        parent = origin["job_id"]
+        if parent in visited:
+            return "missing"
+        visited.add(parent)
+        row = db.execute(
+            """SELECT json_extract(body,'$.snapshot.id'),json_extract(body,'$.origin.job_id'),
+                      json_extract(body,'$.origin.snapshot_id') FROM jobs WHERE id=? AND expires>?""",
+            (parent, int(time.time())),
+        ).fetchone()
+        if not row:
+            return "missing"
+        if row[0] != origin["snapshot_id"]:
+            return "changed"
+        origin = {"job_id": row[1], "snapshot_id": row[2]} if row[1] else None
+    return "same" if visited else None
+
+
+def require_current(state):
+    if state in ("changed", "missing"):
+        raise DocumentError(
+            "VERSION_MISMATCH",
+            "이전 작업이 변경되었거나 삭제됐습니다. 화면을 새로 고친 후 과거본을 받거나 최신 작업에서 다시 연결하세요.",
+        )
+
+
 class Workspace:
     def __init__(self, directory=ROOT / "data" / "review"):
         self.path = directory / "jobs.sqlite3"
@@ -108,14 +138,22 @@ class Workspace:
                 raise DocumentError(
                     "BUSY", "시험 공간이 가득 찼습니다. 사용하지 않는 작업을 삭제하세요."
                 )
+            state = origin_status(db, job)
+            if parent:
+                require_current(state)
             db.execute(
                 "INSERT INTO jobs VALUES(?,?,?,?,?)",
                 (job["job_id"], digest(token), job["expires"], 1, json.dumps(job, ensure_ascii=False)),
             )
-        return {"ok": True, "job": review.view(job), "token": token}
+        return {"ok": True, "job": review.view(job) | {"origin_status": state}, "token": token}
 
     def execute(self, action, params, token="", *, allow_ai=False, admin=None):
         expected = ACTIONS.get(action)
+        historical = (
+            action == "generate" and isinstance(params, dict) and params.get("historical") is True
+        )
+        if historical:
+            expected = expected | {"historical"}
         if action not in ("create", "custom", "open", "bridge") and expected is not None:
             expected = expected | {"job_id", "revision"}
         if not isinstance(params, dict) or expected is None or params.keys() != expected:
@@ -137,11 +175,17 @@ class Workspace:
                 f"SELECT body,owner FROM jobs WHERE id=? AND {credential}=? AND expires>?",
                 (*ref, int(time.time())),
             ).fetchone()
-        if not row:
-            denied()
-        job = json.loads(row[0])
+            if not row:
+                denied()
+            job = json.loads(row[0])
+            review.check_summary_version(job)
+            state = origin_status(db, job)
+        if action in ("bridge", "connect", "reuse", "generate") and not historical:
+            require_current(state)
         bridge = action == "bridge"
         if bridge:
+            if not job.get("grant"):
+                denied()
             tool, args = params["tool"], params["arguments"]
             operations.check(job, tool, args)
             if tool != "document_generate":
@@ -150,7 +194,7 @@ class Workspace:
             params = {**args, "revision": job["revision"]}
             ref = (job["job_id"], row[1])
         if action == "open":
-            return {"ok": True, "job": review.view(job)}
+            return {"ok": True, "job": review.view(job) | {"origin_status": state}}
         revision = params["revision"]
         if type(revision) is not int or revision != job["revision"]:
             stale()
@@ -242,12 +286,16 @@ class Workspace:
                 )
             if change.rowcount != 1:
                 stale()
+            state = origin_status(db, job)
+            if (result or grant) and not historical:
+                require_current(state)
         if result:
             if bridge:
                 content, report = result
                 return {**report, "hwpx": forms.encode(content)}
             return result
         response = {"ok": True, "job": review.view(job), "message": message, "citation": citation}
+        response["job"]["origin_status"] = state
         response.update(extra)
         if grant:
             response["grant"] = grant

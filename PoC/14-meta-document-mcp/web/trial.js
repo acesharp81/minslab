@@ -47,6 +47,9 @@ const Trial=(()=>{
     row.reviewed=Object.values(data.reviews).filter(v=>v.state==="confirmed").length;
     row.candidates=data.facts.length;
     row.reused=data.metrics.reused||0;
+    row.mapped=data.metrics.mapped||0;
+    row.rechecked=data.metrics.rechecked||0;
+    row.suggested=data.metrics.suggested||0;
     row.rule_versions=data.summary?.versions.length||0;
     row.edits=data.metrics.edits-initial.edits;
     row.model_calls=data.metrics.model_calls-initial.model_calls;

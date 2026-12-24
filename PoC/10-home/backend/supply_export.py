@@ -1,6 +1,7 @@
 """Download exactly the selected dashboard grouping, plus its block detail."""
 import csv
 import io
+from .csv_cells import spreadsheet_cell
 
 
 def supply_csv(data, group_by="all", group_id=None):
@@ -42,6 +43,5 @@ def supply_csv(data, group_by="all", group_id=None):
                 projected_cumulative_units=projected["cumulative_units"],projected_cumulative_pct=projected["cumulative_pct"],
                 projection_excluded_events=projected["excluded_events"],projection_excluded_units=projected["excluded_units"],
                 projection_status=projected["status"],projection_basis=row["projection"]["basis"])
-            writer.writerow({field: "'"+value if isinstance(value, str) and value.startswith(("=", "+", "-", "@")) else value
-                             for field, value in item.items()})
+            writer.writerow({field: spreadsheet_cell(value) for field, value in item.items()})
     return "\ufeff" + buffer.getvalue()

@@ -15,6 +15,7 @@ from .response_compression import HistoryCompressionMiddleware
 from .file_delivery import revalidated_file
 from pydantic import BaseModel, Field, ConfigDict
 from .config import Settings, ROOT
+from .daily_access import ROLES, access_window, daily_password
 from .storage import Store, now
 from .engine import Engine
 from . import rule_editor, checklist_report, quality_recheck
@@ -96,18 +97,27 @@ def create_app(settings=None):
         response.headers.setdefault('Cache-Control','no-store')
         return response
 
-    def actor(request,admin=False):
+    def site_admin(request):
         sig=request.headers.get('x-inspection-admin','')
         secret=s.get('SESSION_SECRET')
         if secret and ':' in sig:
             stamp,digest=sig.split(':',1)
             signed_path=PREFIX+request.scope['path']
             expected=hmac.new(secret.encode(),f'{stamp}:{request.method}:{signed_path}'.encode(),hashlib.sha256).hexdigest()
-            try:valid=abs(time.time()-int(stamp))<60 and hmac.compare_digest(expected,digest)
-            except ValueError:valid=False
-            if valid:return 'admin'
+            try:return abs(time.time()-int(stamp))<60 and hmac.compare_digest(expected,digest)
+            except (TypeError,ValueError):pass
+        return False
+
+    def session_id(token,day):
+        # Retire pre-rotation sessions, including any issued just before rollout.
+        return hmac.digest(s.get('SESSION_SECRET').encode(),f'poc11/session/v1/{day}/{token}'.encode(),'sha256').hex()
+
+    def actor(request,admin=False):
+        if site_admin(request):return 'admin'
         token=request.cookies.get('poc11_session','')
-        with store.connect() as c:row=c.execute('SELECT role FROM sessions WHERE id=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())).fetchone()
+        current=time.time()
+        day,_=access_window(current)
+        with store.connect() as c:row=c.execute('SELECT role FROM sessions WHERE id=? AND expires>?',(session_id(token,day),current)).fetchone()
         if not row:raise HTTPException(401,'검토자 또는 관리자 로그인이 필요합니다.')
         if admin and row['role']!='admin':raise HTTPException(403,'관리자 권한이 필요합니다.')
         return row['role']
@@ -166,22 +176,38 @@ def create_app(settings=None):
         try:return rule_editor.save(store,data.markdown,data.base_version,who)
         except ValueError as exc:raise HTTPException(422,str(exc))
         except RuntimeError as exc:raise HTTPException(409,str(exc))
+    @app.post('/api/admin/daily-passwords/{role}')
+    def reveal_password(role:str,request:Request):
+        # A local admin session may manage inspections but cannot grant access.
+        if not site_admin(request):raise HTTPException(403,'MinsLab 관리자 로그인이 필요합니다.')
+        if role not in ROLES:raise HTTPException(404,'존재하지 않는 권한입니다.')
+        current=time.time()
+        day,midnight=access_window(current)
+        return {'role':role,'password':daily_password(s.get('SESSION_SECRET'),role,day),
+                'day':day,'expires_at':midnight,'server_time':current}
+
     @app.post('/api/login')
     def login(data:LoginInput,request:Request):
-        ip=request.client.host if request.client else 'unknown';recent=[t for t in login_attempts.get(ip,[]) if time.time()-t<300]
+        current=time.time()
+        day,midnight=access_window(current)
+        ip=request.client.host if request.client else 'unknown';recent=[t for t in login_attempts.get(ip,[]) if current-t<300]
         if len(recent)>=10:raise HTTPException(429,'5분 후 다시 시도하십시오.')
-        login_attempts[ip]=recent+[time.time()]
-        expected=s.get('ADMIN_PASSWORD' if data.role=='admin' else 'REVIEWER_PASSWORD')
-        if data.role not in ('admin','reviewer') or not expected or not hmac.compare_digest(data.password,expected):raise HTTPException(401,'로그인 정보를 확인하십시오.')
+        secret=s.get('SESSION_SECRET')
+        if not secret:raise HTTPException(503,'췤미 로그인 설정을 확인하십시오.')
+        if data.role not in ROLES or not hmac.compare_digest(data.password.encode(),daily_password(secret,data.role,day).encode()):
+            login_attempts[ip]=recent+[current]
+            raise HTTPException(401,'권한과 오늘의 비밀번호를 확인하십시오.')
         token=secrets.token_urlsafe(32)
+        expires=min(current+8*3600,midnight)
         with store.connect() as c:
-            c.execute('DELETE FROM sessions WHERE expires<?',(time.time(),))
-            c.execute('INSERT INTO sessions VALUES(?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),data.role,time.time()+8*3600))
-        response=JSONResponse({'role':data.role});response.set_cookie('poc11_session',token,httponly=True,secure=s.flag('COOKIE_SECURE'),samesite='strict',max_age=8*3600,path=request.scope.get('root_path') or '/')
+            c.execute('DELETE FROM sessions WHERE expires<=?',(current,))
+            c.execute('INSERT INTO sessions VALUES(?,?,?)',(session_id(token,day),data.role,expires))
+        response=JSONResponse({'role':data.role});response.set_cookie('poc11_session',token,httponly=True,secure=s.flag('COOKIE_SECURE'),samesite='strict',max_age=int(expires)-int(current),path=request.scope.get('root_path') or '/')
         return response
     @app.post('/api/logout')
     def logout(request:Request):
-        with store.connect() as c:c.execute('DELETE FROM sessions WHERE id=?',(hashlib.sha256(request.cookies.get('poc11_session','').encode()).hexdigest(),))
+        day,_=access_window(time.time())
+        with store.connect() as c:c.execute('DELETE FROM sessions WHERE id=?',(session_id(request.cookies.get('poc11_session',''),day),))
         response=JSONResponse({'ok':True});response.delete_cookie('poc11_session',path=request.scope.get('root_path') or '/');return response
     @app.get('/api/jobs')
     def jobs(request:Request):

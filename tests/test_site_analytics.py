@@ -213,14 +213,14 @@ class AdminAuthTests(unittest.TestCase):
         self.assertIsNone(auth.verify_session(token, now=1_301))
         self.assertIsNone(auth.verify_session(f"{token}changed", now=1_100))
 
-    def test_literal_key_name_resolves_shared_live_password(self):
+    def test_shared_live_password_is_never_an_admin_password(self):
         with mock.patch.dict(
             os.environ,
             {"MINSLAB_ADMIN_PASSWORD": "MULTI_AGENT_LIVE_ENABLED_key",
              "MULTI_AGENT_LIVE_ENABLED_key": "shared-secret"},
             clear=True,
         ):
-            self.assertEqual(configured_admin_password(), "shared-secret")
+            self.assertEqual(configured_admin_password(), "")
 
     def test_failure_limit(self):
         auth = AdminAuth(

@@ -88,26 +88,27 @@ class MeetingBriefRepository:
         """Return public-scope reports for derived aggregate views."""
         rows = self.connection.execute(
             """
-            SELECT DISTINCT ON (brief.broadcast_id)
-                   brief.id, brief.broadcast_id, brief.transcript_hash,
-                   brief.source_last_event_cursor, brief.provider, brief.model,
-                   brief.prompt_version, brief.authority_status,
-                   brief.review_status, meeting_brief_payload(brief.id,brief.brief) AS brief, brief.usage_metadata,
-                   brief.generated_at
-            FROM meeting_briefs brief
-            JOIN live_broadcasts broadcast ON broadcast.id = brief.broadcast_id
-            WHERE (
-                broadcast.institution <> 'LEGISLATURE'
-                OR broadcast.committee_name = ANY(%s)
-                OR broadcast.external_id = ANY(%s)
-            )
-              AND broadcast.source_system NOT IN (
-                'poc07.demo', 'poc07.test', 'poc07.replay.local',
-                'poc07.replay.kakao'
-              )
-            ORDER BY brief.broadcast_id,
-                     (brief.provider IN ('mistral', 'nvidia', 'openrouter', 'openai', 'gemini', 'groq')) DESC,
-                     brief.generated_at DESC, brief.id DESC
+            SELECT id, broadcast_id, transcript_hash, source_last_event_cursor,
+                   provider, model, prompt_version, authority_status, review_status,
+                   meeting_brief_payload(id,brief) AS brief, usage_metadata, generated_at
+            FROM (
+                SELECT DISTINCT ON (brief.broadcast_id) brief.*
+                FROM meeting_briefs brief
+                JOIN live_broadcasts broadcast ON broadcast.id = brief.broadcast_id
+                WHERE (
+                    broadcast.institution <> 'LEGISLATURE'
+                    OR broadcast.committee_name = ANY(%s)
+                    OR broadcast.external_id = ANY(%s)
+                )
+                  AND broadcast.source_system NOT IN (
+                    'poc07.demo', 'poc07.test', 'poc07.replay.local',
+                    'poc07.replay.kakao'
+                  )
+                ORDER BY brief.broadcast_id,
+                         (brief.provider IN ('mistral', 'nvidia', 'openrouter', 'openai', 'gemini', 'groq')) DESC,
+                         brief.generated_at DESC, brief.id DESC
+            ) chosen
+            ORDER BY broadcast_id
             """,
             ([*TARGET_COMMITTEES, *NATIONAL_ASSEMBLY_BODIES],
              meeting_ids() if include_expansion_tests else []),
